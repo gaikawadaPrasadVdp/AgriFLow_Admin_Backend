@@ -1,17 +1,40 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import cache
 from app.core.config import settings
 from app.core.database import get_db
+from app.models.enums import NotificationType, UserRole
 from app.schemas.admin import MarketRatePublic, PublicStatsResponse
 from app.schemas.common import SuccessResponse
 from app.schemas.seed import SeedPublic
-from app.services import ledger_service, market_rate_service, purchase_service
+from app.services import (
+    audit_service,
+    ledger_service,
+    market_rate_service,
+    notification_service,
+    purchase_service,
+)
 
 router = APIRouter(prefix="/public", tags=["public"])
+
+
+class PublicEnquiryRequest(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    phone: str = Field(min_length=8, max_length=20)
+    topic: str | None = Field(default="General Enquiry", max_length=120)
+    message: str | None = Field(default=None, max_length=2000)
+
+    @field_validator("phone")
+    @classmethod
+    def _validate_phone(cls, v: str) -> str:
+        digits = "".join(ch for ch in v if ch.isdigit())
+        if len(digits) < 10:
+            raise ValueError("Phone number must contain at least 10 digits")
+        return digits[-10:]
 
 
 @router.get("/market-rates", response_model=SuccessResponse[list[MarketRatePublic]])
@@ -34,3 +57,36 @@ async def platform_stats(db: Annotated[AsyncSession, Depends(get_db)]):
         lambda: ledger_service.get_public_stats(db),
     )
     return SuccessResponse(data=PublicStatsResponse(**stats))
+
+
+@router.post("/enquiries", response_model=SuccessResponse[dict], status_code=201)
+async def submit_enquiry(
+    body: PublicEnquiryRequest,
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    topic = (body.topic or "General Enquiry").strip()
+    clean_name = body.name.strip()
+    clean_msg = (body.message or "").strip()
+    await audit_service.record(
+        db,
+        actor_id=None,
+        action="public.enquiry",
+        entity_type="enquiry",
+        new_value={
+            "name": clean_name,
+            "phone": body.phone,
+            "topic": topic,
+            "message": clean_msg,
+        },
+        details=f"Public enquiry ({topic}) from {clean_name} ({body.phone})",
+    )
+    await notification_service.notify_roles(
+        db,
+        roles=[UserRole.SUPER_ADMIN],
+        title="New Public Website Enquiry",
+        message=f"{clean_name} ({body.phone}) submitted a {topic} enquiry.",
+        type_=NotificationType.INFO,
+        reference_type="enquiry",
+    )
+    await db.commit()
+    return SuccessResponse(data={"submitted": True, "phone": body.phone})
