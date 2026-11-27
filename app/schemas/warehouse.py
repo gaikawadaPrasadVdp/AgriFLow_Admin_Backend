@@ -61,6 +61,7 @@ class BookingPublic(ORMBase):
     warehouse_slot_id: uuid.UUID | None
     grain_sale_id: uuid.UUID | None
     booking_date: date
+    slot_time: str | None = None
     grain_type: str
     quantity_kg: Decimal
     status: BookingStatus

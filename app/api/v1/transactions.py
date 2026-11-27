@@ -1,12 +1,13 @@
 import uuid
+from datetime import date
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.core.dependencies import Pagination, require_permission
-from app.schemas.admin import TransactionPayRequest, TransactionPublic
+from app.schemas.admin import TransactionCreateRequest, TransactionPayRequest, TransactionPublic
 from app.schemas.common import PaginatedResponse, SuccessResponse
 from app.schemas.common import Pagination as PaginationSchema
 from app.services import ledger_service
@@ -19,16 +20,47 @@ async def list_transactions(
     params: Pagination,
     actor: Annotated[object, Depends(require_permission("transaction.read"))],
     db: Annotated[AsyncSession, Depends(get_db)],
+    reference_type: str | None = Query(default=None),
+    direction: str | None = Query(default=None),
+    from_date: date | None = Query(default=None),
+    to_date: date | None = Query(default=None),
 ):
     # NOTE: this deliberately has no POST — see
     # app.services.ledger_service module docstring. Rows are created only
     # as a side effect of seed purchases / grain sale payments.
-    txns, total = await ledger_service.list_transactions_for_actor(db, actor=actor, params=params)
+    txns, total = await ledger_service.list_transactions_for_actor(
+        db,
+        actor=actor,
+        params=params,
+        reference_type=reference_type,
+        direction=direction,
+        from_date=from_date,
+        to_date=to_date,
+    )
     total_pages = (total + params.page_size - 1) // params.page_size if total else 0
     return PaginatedResponse(
         data=[TransactionPublic.model_validate(t) for t in txns],
         pagination=PaginationSchema(page=params.page, page_size=params.page_size, total=total, total_pages=total_pages),
     )
+
+
+@router.post("", response_model=SuccessResponse[TransactionPublic], status_code=201)
+async def create_transaction(
+    body: TransactionCreateRequest,
+    actor: Annotated[object, Depends(require_permission("transaction.create"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    txn = await ledger_service.create_manual_transaction(
+        db,
+        actor=actor,
+        farmer_id=body.farmer_id,
+        amount=body.amount,
+        direction=body.direction,
+        reference_type=body.reference_type,
+        description=body.description,
+        status=body.status,
+    )
+    return SuccessResponse(data=TransactionPublic.model_validate(txn))
 
 
 @router.patch("/{transaction_id}/pay", response_model=SuccessResponse[TransactionPublic])

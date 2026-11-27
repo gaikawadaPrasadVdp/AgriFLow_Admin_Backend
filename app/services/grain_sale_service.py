@@ -16,7 +16,7 @@ pending -> rejected. No other transition is permitted.
 import uuid
 from decimal import Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import String, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import InvalidStateTransitionError, NotFoundError
@@ -74,19 +74,38 @@ async def create_grain_sale(
     )
     db.add(sale)
     await db.flush()
+    await notification_service.notify_roles(
+        db,
+        roles=[UserRole.SUPER_ADMIN, UserRole.MANAGER],
+        title="New grain sale request",
+        message=f"{farmer.name} submitted {raw_material_kg} kg of {grain_type} (Grade {grade.value}).",
+        type_=NotificationType.INFO,
+        reference_type="grain_sale",
+        reference_id=sale.id,
+    )
     await audit_service.record(db, actor_id=farmer.id, action="grain_sale.create", entity_type="grain_sale", entity_id=sale.id)
     return sale
 
 
 async def list_grain_sales_for_actor(db: AsyncSession, *, actor: User, params: PageParams) -> tuple[list[GrainSale], int]:
-    query = select(GrainSale)
-    count_query = select(func.count()).select_from(GrainSale)
+    filters = []
     if actor.role.value == "farmer":
-        query = query.where(GrainSale.farmer_id == actor.id)
-        count_query = count_query.where(GrainSale.farmer_id == actor.id)
-    if params.status:
-        query = query.where(GrainSale.status == params.status)
-        count_query = count_query.where(GrainSale.status == params.status)
+        filters.append(GrainSale.farmer_id == actor.id)
+    if params.status and params.status.strip():
+        filters.append(func.lower(cast(GrainSale.status, String)) == params.status.strip().lower())
+    if params.search and params.search.strip():
+        like = f"%{params.search.strip()}%"
+        farmer_ids = select(User.id).where(or_(User.name.ilike(like), User.phone.ilike(like)))
+        filters.append(
+            or_(
+                GrainSale.grain_type.ilike(like),
+                GrainSale.notes.ilike(like),
+                GrainSale.farmer_id.in_(farmer_ids),
+            )
+        )
+
+    query = select(GrainSale).where(*filters)
+    count_query = select(func.count()).select_from(GrainSale).where(*filters)
 
     total = (await db.execute(count_query)).scalar_one()
     query = query.order_by(GrainSale.created_at.desc()).offset((params.page - 1) * params.page_size).limit(params.page_size)
@@ -99,7 +118,7 @@ async def review_grain_sale(
     *,
     manager: User,
     sale_id: uuid.UUID,
-    booking_slot_id: uuid.UUID,
+    booking_slot_id: uuid.UUID | None,
     good_quantity_kg: Decimal,
     bad_quantity_kg: Decimal,
     rejection_reason: str | None,
@@ -119,22 +138,23 @@ async def review_grain_sale(
             details={"from": sale.status.value, "to": target_status.value},
         )
 
-    booking = await db.get(BookingSlot, booking_slot_id)
-    if booking is None:
-        raise NotFoundError("Booking slot not found")
+    if booking_slot_id is not None:
+        booking = await db.get(BookingSlot, booking_slot_id)
+        if booking is None:
+            raise NotFoundError("Booking slot not found")
 
-    # Record the quality inspection (Master Plan §1.6 correction: this is
-    # the `crop_inspections` table — grain quality at procurement time,
-    # not a farm-visit crop-health inspection).
-    inspection = CropInspection(
-        booking_slot_id=booking_slot_id,
-        grain_sale_id=sale.id,
-        inspector_id=manager.id,
-        good_quantity_kg=good_quantity_kg,
-        bad_quantity_kg=bad_quantity_kg,
-        rejection_reason=rejection_reason,
-    )
-    db.add(inspection)
+        # Record the quality inspection (Master Plan §1.6 correction: this is
+        # the `crop_inspections` table — grain quality at procurement time,
+        # not a farm-visit crop-health inspection).
+        inspection = CropInspection(
+            booking_slot_id=booking_slot_id,
+            grain_sale_id=sale.id,
+            inspector_id=manager.id,
+            good_quantity_kg=good_quantity_kg,
+            bad_quantity_kg=bad_quantity_kg,
+            rejection_reason=rejection_reason,
+        )
+        db.add(inspection)
 
     sale.wastage_kg = bad_quantity_kg
     sale.good_material_kg = good_quantity_kg
@@ -164,6 +184,15 @@ async def review_grain_sale(
         title="Grain sale reviewed",
         message=f"Your grain sale was {sale.status.value}."
         + (f" Amount: ₹{sale.total_amount}" if approve else ""),
+        type_=NotificationType.SUCCESS if approve else NotificationType.WARNING,
+        reference_type="grain_sale",
+        reference_id=sale.id,
+    )
+    await notification_service.notify_roles(
+        db,
+        roles=[UserRole.SUPER_ADMIN],
+        title="Grain sale reviewed",
+        message=f"Grain sale ({sale.grain_type}) was {sale.status.value}.",
         type_=NotificationType.SUCCESS if approve else NotificationType.WARNING,
         reference_type="grain_sale",
         reference_id=sale.id,
@@ -205,6 +234,15 @@ async def pay_grain_sale(db: AsyncSession, *, manager: User, sale_id: uuid.UUID,
         user_id=sale.farmer_id,
         title="Payment released",
         message=f"₹{sale.total_amount} has been credited for your grain sale.",
+        type_=NotificationType.SUCCESS,
+        reference_type="grain_sale",
+        reference_id=sale.id,
+    )
+    await notification_service.notify_roles(
+        db,
+        roles=[UserRole.SUPER_ADMIN],
+        title="Grain sale payment released",
+        message=f"₹{sale.total_amount} released for {sale.grain_type}.",
         type_=NotificationType.SUCCESS,
         reference_type="grain_sale",
         reference_id=sale.id,
@@ -353,6 +391,15 @@ async def inspect_booking(
         user_id=sale.farmer_id,
         title="Delivery inspected",
         message=f"Inspection complete: {good_quantity_kg} kg accepted, {bad_quantity_kg} kg rejected.",
+        type_=NotificationType.INFO,
+        reference_type="grain_sale",
+        reference_id=sale.id,
+    )
+    await notification_service.notify_roles(
+        db,
+        roles=[UserRole.SUPER_ADMIN],
+        title="Grain delivery inspected",
+        message=f"{sale.grain_type} inspection complete: {good_quantity_kg} kg accepted.",
         type_=NotificationType.INFO,
         reference_type="grain_sale",
         reference_id=sale.id,

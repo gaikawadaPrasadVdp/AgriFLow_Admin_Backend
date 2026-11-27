@@ -122,3 +122,13 @@ class BookingSlot(Base, UUIDPKMixin, CreatedAtOnlyMixin):
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     warehouse_slot: Mapped["WarehouseSlot | None"] = relationship(lazy="raise", back_populates="bookings")
+
+    @property
+    def slot_time(self) -> str | None:
+        try:
+            slot = self.warehouse_slot
+        except Exception:
+            return None
+        if slot is None:
+            return None
+        return f"{slot.start_time:%I:%M %p} - {slot.end_time:%I:%M %p}"

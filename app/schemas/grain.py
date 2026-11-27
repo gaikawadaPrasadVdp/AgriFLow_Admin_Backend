@@ -33,9 +33,9 @@ class GrainSalePublic(ORMBase):
 class GrainSaleReviewRequest(BaseModel):
     """Ports the verified inspect_crop -> procure_crop flow (Master Plan
     Module 8): a manager records good/bad quantity from the booking
-    slot's crop_inspection, which determines wastage_kg and
-    good_material_kg, then the sale moves to `approved`."""
-    booking_slot_id: uuid.UUID
+    slot's crop_inspection (when linked to a booking), which determines
+    wastage_kg and good_material_kg, then the sale moves to `approved`."""
+    booking_slot_id: uuid.UUID | None = None
     good_quantity_kg: Decimal = Field(ge=0)
     bad_quantity_kg: Decimal = Field(ge=0)
     rejection_reason: str | None = None

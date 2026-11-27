@@ -19,8 +19,9 @@ import uuid
 from datetime import date
 from decimal import Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import String, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.core.exceptions import (
     CapacityExceededError,
@@ -58,8 +59,11 @@ CAPACITY_RELEASING_STATUSES = {BookingStatus.CANCELLED}
 BOOKABLE_SLOT_STATUSES: set[str] = {"active", "open"}
 
 
-async def list_warehouses(db: AsyncSession) -> list[Warehouse]:
-    result = await db.execute(select(Warehouse).where(Warehouse.is_active.is_(True)))
+async def list_warehouses(db: AsyncSession, *, include_inactive: bool = False) -> list[Warehouse]:
+    stmt = select(Warehouse)
+    if not include_inactive:
+        stmt = stmt.where(Warehouse.is_active.is_(True))
+    result = await db.execute(stmt.order_by(Warehouse.is_active.desc(), Warehouse.name))
     return list(result.scalars().all())
 
 
@@ -226,15 +230,36 @@ async def create_booking(
     return booking
 
 
-async def list_bookings_for_actor(db: AsyncSession, *, actor: User, params: PageParams) -> tuple[list[BookingSlot], int]:
-    query = select(BookingSlot)
-    count_query = select(func.count()).select_from(BookingSlot)
+async def list_bookings_for_actor(
+    db: AsyncSession,
+    *,
+    actor: User,
+    params: PageParams,
+    booking_date: date | None = None,
+) -> tuple[list[BookingSlot], int]:
+    filters = []
     if actor.role.value == "farmer":
-        query = query.where(BookingSlot.farmer_id == actor.id)
-        count_query = count_query.where(BookingSlot.farmer_id == actor.id)
-    if params.status:
-        query = query.where(BookingSlot.status == params.status)
-        count_query = count_query.where(BookingSlot.status == params.status)
+        filters.append(BookingSlot.farmer_id == actor.id)
+    if params.status and params.status.strip():
+        filters.append(func.lower(cast(BookingSlot.status, String)) == params.status.strip().lower())
+    if booking_date is not None:
+        filters.append(BookingSlot.booking_date == booking_date)
+    if params.search and params.search.strip():
+        like = f"%{params.search.strip()}%"
+        farmer_ids = select(User.id).where(or_(User.name.ilike(like), User.phone.ilike(like)))
+        warehouse_ids = select(Warehouse.id).where(Warehouse.name.ilike(like))
+        filters.append(
+            or_(
+                BookingSlot.grain_type.ilike(like),
+                BookingSlot.notes.ilike(like),
+                BookingSlot.delivery_address.ilike(like),
+                BookingSlot.farmer_id.in_(farmer_ids),
+                BookingSlot.warehouse_id.in_(warehouse_ids),
+            )
+        )
+
+    query = select(BookingSlot).where(*filters).options(selectinload(BookingSlot.warehouse_slot))
+    count_query = select(func.count()).select_from(BookingSlot).where(*filters)
 
     total = (await db.execute(count_query)).scalar_one()
     query = (
@@ -352,9 +377,11 @@ async def list_slots_filtered(
     return list((await db.execute(query)).scalars().all())
 
 
-async def get_warehouse(db: AsyncSession, *, warehouse_id: uuid.UUID) -> Warehouse:
+async def get_warehouse(
+    db: AsyncSession, *, warehouse_id: uuid.UUID, include_inactive: bool = False
+) -> Warehouse:
     warehouse = await db.get(Warehouse, warehouse_id)
-    if warehouse is None or not warehouse.is_active:
+    if warehouse is None or (not include_inactive and not warehouse.is_active):
         raise NotFoundError("Warehouse not found")
     return warehouse
 
@@ -383,7 +410,7 @@ async def update_warehouse(
         select(Warehouse).where(Warehouse.id == warehouse_id).with_for_update()
     )
     warehouse = result.scalar_one_or_none()
-    if warehouse is None or not warehouse.is_active:
+    if warehouse is None:
         raise NotFoundError("Warehouse not found")
 
     new_total = fields.get("total_capacity_kg")
@@ -408,11 +435,13 @@ async def update_warehouse(
 
 
 async def delete_warehouse(db: AsyncSession, *, actor: User, warehouse_id: uuid.UUID) -> None:
+    from app.models.seed import Seed, SeedPurchase, SeedWarehouse
+
     result = await db.execute(
         select(Warehouse).where(Warehouse.id == warehouse_id).with_for_update()
     )
     warehouse = result.scalar_one_or_none()
-    if warehouse is None or not warehouse.is_active:
+    if warehouse is None:
         raise NotFoundError("Warehouse not found")
 
     # Safety checks: do NOT soft-delete if active bookings exist
@@ -451,16 +480,52 @@ async def delete_warehouse(db: AsyncSession, *, actor: User, warehouse_id: uuid.
             details={"stored_grain_kg": str(inv_total)},
         )
 
-    warehouse.is_active = False
+    historical_bookings_count = (
+        await db.execute(
+            select(func.count())
+            .select_from(BookingSlot)
+            .where(BookingSlot.warehouse_id == warehouse_id)
+        )
+    ).scalar_one()
+
     await audit_service.record(
         db, actor_id=actor.id, action="warehouse.delete", entity_type="warehouse", entity_id=warehouse.id
     )
+
+    if historical_bookings_count > 0:
+        if not warehouse.is_active:
+            raise ConflictError(
+                "Cannot permanently delete warehouse: historical booking records reference this facility. It remains inactive.",
+                details={"historical_bookings": historical_bookings_count},
+            )
+        warehouse.is_active = False
+        await db.flush()
+        return
+
+    await db.execute(
+        Seed.__table__.update().where(Seed.warehouse_id == warehouse_id).values(warehouse_id=None)
+    )
+    await db.execute(
+        SeedPurchase.__table__.update()
+        .where(SeedPurchase.warehouse_id == warehouse_id)
+        .values(warehouse_id=None)
+    )
+    await db.execute(
+        SeedWarehouse.__table__.delete().where(SeedWarehouse.warehouse_id == warehouse_id)
+    )
+    await db.execute(
+        WarehouseInventory.__table__.delete().where(WarehouseInventory.warehouse_id == warehouse_id)
+    )
+    await db.execute(
+        WarehouseSlot.__table__.delete().where(WarehouseSlot.warehouse_id == warehouse_id)
+    )
+    await db.delete(warehouse)
     await db.flush()
 
 
 async def get_warehouse_inventory(db: AsyncSession, *, warehouse_id: uuid.UUID) -> list[WarehouseInventory]:
     warehouse = await db.get(Warehouse, warehouse_id)
-    if warehouse is None or not warehouse.is_active:
+    if warehouse is None:
         raise NotFoundError("Warehouse not found")
     result = await db.execute(
         select(WarehouseInventory).where(WarehouseInventory.warehouse_id == warehouse_id)

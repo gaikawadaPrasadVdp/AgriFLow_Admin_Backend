@@ -9,17 +9,20 @@ class of abuse that exists today in agriflow-web's ledgerService.js,
 which writes `transactions` directly from the frontend.
 """
 import uuid
-from datetime import date
+from datetime import date, datetime, timezone
+from decimal import Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import String, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import ConflictError, InvalidStateTransitionError, NotFoundError
+from app.core.exceptions import ConflictError, InvalidStateTransitionError, NotFoundError, ValidationError
 from app.models.enums import (
     NotificationType,
     PaymentStatus,
+    TransactionDirection,
     TransactionReferenceType,
     TransactionStatus,
+    UserRole,
 )
 from app.models.ledger import Transaction
 from app.models.seed import SeedPurchase
@@ -33,25 +36,53 @@ async def list_transactions_for_actor(
     *,
     actor: User,
     params: PageParams,
+    reference_type: str | None = None,
+    direction: str | None = None,
     from_date: date | None = None,
     to_date: date | None = None,
 ) -> tuple[list[Transaction], int]:
-    query = select(Transaction)
-    count_query = select(func.count()).select_from(Transaction)
+    filters = []
     if actor.role.value == "farmer":
-        query = query.where(Transaction.farmer_id == actor.id)
-        count_query = count_query.where(Transaction.farmer_id == actor.id)
+        filters.append(Transaction.farmer_id == actor.id)
 
+    if params.status and params.status.strip():
+        filters.append(func.lower(cast(Transaction.status, String)) == params.status.strip().lower())
+    if reference_type and reference_type.strip():
+        filters.append(func.lower(cast(Transaction.reference_type, String)) == reference_type.strip().lower())
+    if direction and direction.strip():
+        filters.append(func.lower(cast(Transaction.direction, String)) == direction.strip().lower())
     if from_date:
-        query = query.where(func.date(Transaction.created_at) >= from_date)
-        count_query = count_query.where(func.date(Transaction.created_at) >= from_date)
+        filters.append(func.date(Transaction.created_at) >= from_date)
     if to_date:
-        query = query.where(func.date(Transaction.created_at) <= to_date)
-        count_query = count_query.where(func.date(Transaction.created_at) <= to_date)
+        filters.append(func.date(Transaction.created_at) <= to_date)
+    if params.search and params.search.strip():
+        like = f"%{params.search.strip()}%"
+        farmer_ids = select(User.id).where(or_(User.name.ilike(like), User.phone.ilike(like)))
+        filters.append(
+            or_(
+                Transaction.transaction_id.ilike(like),
+                Transaction.invoice_number.ilike(like),
+                Transaction.description.ilike(like),
+                Transaction.farmer_id.in_(farmer_ids),
+            )
+        )
+
+    query = select(Transaction).where(*filters)
+    count_query = select(func.count()).select_from(Transaction).where(*filters)
+
+    sort_columns = {
+        "created_at": Transaction.created_at,
+        "amount": Transaction.amount,
+        "status": Transaction.status,
+        "direction": Transaction.direction,
+        "reference_type": Transaction.reference_type,
+    }
+    sort_col = sort_columns.get((params.sort or "created_at").lower(), Transaction.created_at)
+    order_expr = sort_col.asc() if (params.order or "").lower() == "asc" else sort_col.desc()
 
     total = (await db.execute(count_query)).scalar_one()
     query = (
-        query.order_by(Transaction.created_at.desc())
+        query.order_by(order_expr, Transaction.created_at.desc())
         .offset((params.page - 1) * params.page_size)
         .limit(params.page_size)
     )
@@ -99,6 +130,73 @@ async def mark_transaction_paid(
     await audit_service.record(
         db, actor_id=actor.id, action="transaction.pay", entity_type="transaction", entity_id=txn.id,
         new_value={"status": txn.status.value, "amount": str(txn.amount)},
+    )
+    await db.flush()
+    return txn
+
+
+def _generate_bill_invoice_number() -> str:
+    return f"INV-{datetime.now(timezone.utc).strftime('%Y%m%d')}-{uuid.uuid4().hex[:8].upper()}"
+
+
+async def create_manual_transaction(
+    db: AsyncSession,
+    *,
+    actor: User,
+    farmer_id: uuid.UUID,
+    amount: Decimal,
+    direction: TransactionDirection,
+    reference_type: TransactionReferenceType = TransactionReferenceType.BILLING,
+    description: str | None = None,
+    status: TransactionStatus = TransactionStatus.PENDING,
+) -> Transaction:
+    if status == TransactionStatus.FAILED:
+        raise ValidationError("Manual billing entries cannot be created directly as failed")
+
+    farmer = (
+        await db.execute(select(User).where(User.id == farmer_id, User.role == UserRole.FARMER))
+    ).scalar_one_or_none()
+    if farmer is None:
+        raise NotFoundError("Farmer not found")
+
+    cleaned_description = description.strip() if description and description.strip() else None
+    invoice_number = _generate_bill_invoice_number()
+
+    txn = Transaction(
+        reference_type=reference_type,
+        farmer_id=farmer.id,
+        amount=amount,
+        direction=direction,
+        status=status,
+        description=cleaned_description,
+        invoice_number=invoice_number,
+    )
+    db.add(txn)
+    await db.flush()
+
+    await notification_service.notify_user(
+        db,
+        user_id=farmer.id,
+        title="New billing entry recorded",
+        message=f"A {direction.value} entry of Rs. {amount} ({invoice_number}) has been recorded.",
+        type_=NotificationType.INFO,
+        reference_type="transaction",
+        reference_id=txn.id,
+    )
+    await audit_service.record(
+        db,
+        actor_id=actor.id,
+        action="transaction.create",
+        entity_type="transaction",
+        entity_id=txn.id,
+        new_value={
+            "farmer_id": str(farmer.id),
+            "amount": str(amount),
+            "direction": direction.value,
+            "reference_type": reference_type.value,
+            "status": status.value,
+            "invoice_number": invoice_number,
+        },
     )
     await db.flush()
     return txn

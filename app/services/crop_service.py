@@ -1,12 +1,12 @@
 import uuid
 from datetime import timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import String, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import NotFoundError
 from app.models.crop import DEFAULT_VISIT_MONTHS, VISIT_MONTHS_BY_CROP, Crop, FarmVisit
-from app.models.user import User
+from app.models.user import FarmerProfile, User
 from app.schemas.common import PageParams
 from app.services import audit_service
 
@@ -24,8 +24,13 @@ async def register_crop(
     notes: str | None = None,
 ) -> Crop:
     # SSS-008: Validate total crop acreage against farmer's registered landholding
-    if farmer.farmer_profile and farmer.farmer_profile.acres_of_land:
-        total_land = float(farmer.farmer_profile.acres_of_land)
+    acres_limit = (
+        await db.execute(
+            select(FarmerProfile.acres_of_land).where(FarmerProfile.user_id == farmer.id)
+        )
+    ).scalar_one_or_none()
+    if acres_limit:
+        total_land = float(acres_limit)
         if total_land > 0:
             active_acres = (
                 await db.execute(
@@ -108,14 +113,27 @@ async def list_visits_for_actor(
     db: AsyncSession, *, actor: User, params: PageParams | None = None
 ) -> tuple[list[FarmVisit], int]:
     params = params or PageParams(page=1, page_size=100)
-    query = select(FarmVisit)
-    count_query = select(func.count()).select_from(FarmVisit)
+    filters = []
     if actor.role.value == "farmer":
-        query = query.where(FarmVisit.farmer_id == actor.id)
-        count_query = count_query.where(FarmVisit.farmer_id == actor.id)
-    if params.status:
-        query = query.where(FarmVisit.status == params.status)
-        count_query = count_query.where(FarmVisit.status == params.status)
+        filters.append(FarmVisit.farmer_id == actor.id)
+    if params.status and params.status.strip():
+        filters.append(func.lower(cast(FarmVisit.status, String)) == params.status.strip().lower())
+    if params.search and params.search.strip():
+        like = f"%{params.search.strip()}%"
+        farmer_ids = select(User.id).where(or_(User.name.ilike(like), User.phone.ilike(like)))
+        crop_ids = select(Crop.id).where(or_(Crop.crop_type.ilike(like), Crop.crop_name.ilike(like)))
+        filters.append(
+            or_(
+                FarmVisit.report.ilike(like),
+                FarmVisit.notes.ilike(like),
+                FarmVisit.diagnosis.ilike(like),
+                FarmVisit.farmer_id.in_(farmer_ids),
+                FarmVisit.crop_id.in_(crop_ids),
+            )
+        )
+
+    query = select(FarmVisit).where(*filters)
+    count_query = select(func.count()).select_from(FarmVisit).where(*filters)
 
     total = (await db.execute(count_query)).scalar_one()
     query = (

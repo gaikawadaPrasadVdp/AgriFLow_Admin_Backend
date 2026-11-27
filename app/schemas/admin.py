@@ -136,6 +136,15 @@ class MonthlyReportResponse(BaseModel):
     new_farmers: int
 
 
+class TransactionCreateRequest(BaseModel):
+    farmer_id: uuid.UUID
+    amount: Decimal = Field(..., gt=0, max_digits=14, decimal_places=2)
+    direction: TransactionDirection
+    reference_type: TransactionReferenceType = TransactionReferenceType.BILLING
+    description: str | None = Field(default=None, max_length=1000)
+    status: TransactionStatus = TransactionStatus.PENDING
+
+
 class TransactionPayRequest(BaseModel):
     description: str | None = None
 

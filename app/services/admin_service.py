@@ -13,7 +13,7 @@ import uuid
 from datetime import date
 from decimal import Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import String, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -76,12 +76,25 @@ async def create_manager(
 
 
 async def list_managers(db: AsyncSession, *, params: PageParams) -> tuple[list[User], int]:
-    query = (
-        select(User)
-        .where(User.role.in_([UserRole.MANAGER, UserRole.SUPER_ADMIN]))
-        .options(selectinload(User.staff_profile))
-    )
-    count_query = select(func.count()).select_from(User).where(User.role.in_([UserRole.MANAGER, UserRole.SUPER_ADMIN]))
+    filters = [User.role.in_([UserRole.MANAGER, UserRole.SUPER_ADMIN])]
+    if params.status and params.status.strip():
+        filters.append(func.lower(cast(User.status, String)) == params.status.strip().lower())
+    if params.search and params.search.strip():
+        like = f"%{params.search.strip()}%"
+        staff_user_ids = select(StaffProfile.user_id).where(
+            or_(StaffProfile.department.ilike(like), StaffProfile.assigned_region.ilike(like))
+        )
+        filters.append(
+            or_(
+                User.name.ilike(like),
+                User.phone.ilike(like),
+                User.email.ilike(like),
+                User.id.in_(staff_user_ids),
+            )
+        )
+
+    query = select(User).where(*filters).options(selectinload(User.staff_profile))
+    count_query = select(func.count()).select_from(User).where(*filters)
     total = (await db.execute(count_query)).scalar_one()
     query = query.order_by(User.created_at.desc()).offset((params.page - 1) * params.page_size).limit(params.page_size)
     rows = (await db.execute(query)).scalars().all()
@@ -164,8 +177,21 @@ async def reset_manager_password(db: AsyncSession, *, actor: User, manager_id: u
 
 
 async def list_audit_logs(db: AsyncSession, *, params: PageParams) -> tuple[list[AuditLog], int]:
-    query = select(AuditLog)
-    count_query = select(func.count()).select_from(AuditLog)
+    filters = []
+    if params.search and params.search.strip():
+        like = f"%{params.search.strip()}%"
+        user_ids = select(User.id).where(or_(User.name.ilike(like), User.phone.ilike(like)))
+        filters.append(
+            or_(
+                AuditLog.action.ilike(like),
+                AuditLog.entity_type.ilike(like),
+                AuditLog.details.ilike(like),
+                AuditLog.user_id.in_(user_ids),
+            )
+        )
+
+    query = select(AuditLog).where(*filters)
+    count_query = select(func.count()).select_from(AuditLog).where(*filters)
     total = (await db.execute(count_query)).scalar_one()
     query = (
         query.order_by(AuditLog.created_at.desc())

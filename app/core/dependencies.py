@@ -58,7 +58,7 @@ ROLE_PERMISSIONS: dict[UserRole, set[str]] = {
         "warehouse.read", "warehouse.manage",
         "procurement.manage",
         "market_rate.read",
-        "transaction.read", "transaction.pay",
+        "transaction.read", "transaction.create", "transaction.pay",
         "notification.read.own",
         "dashboard.admin.read",
         "report.read",
