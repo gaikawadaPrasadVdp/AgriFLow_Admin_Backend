@@ -566,3 +566,125 @@ async def test_manual_transaction_bill_creation_workflow(
     )
     assert farmer_list.status_code == 200
     assert any(item["id"] == txn["id"] for item in farmer_list.json()["data"])
+
+
+async def test_events_ticket_falls_back_cleanly_when_redis_unavailable(
+    client, monkeypatch, super_admin
+):
+    from app.services import event_service
+
+    monkeypatch.setattr(event_service, "is_available", lambda: False)
+
+    resp = await client.post("/api/v1/events/ticket", headers=auth_headers(super_admin))
+    assert resp.status_code == 200, resp.text
+    ticket = resp.json()["data"]["ticket"]
+    assert isinstance(ticket, str) and len(ticket) >= 16
+
+    redeemed = await event_service.redeem_ticket(ticket)
+    assert redeemed == super_admin.id
+
+
+async def test_farmer_and_manager_operations_notify_super_admin(
+    client, db_session, active_farmer, manager, super_admin
+):
+    from datetime import date, timedelta
+
+    from app.models.seed import Seed
+
+    seed = Seed(
+        name=f"Audit Hybrid Seed {uuid.uuid4().hex[:6]}",
+        variety="V1",
+        crop_type="Maize",
+        price_per_kg=Decimal("100.00"),
+        stock_kg=Decimal("500.00"),
+        is_active=True,
+    )
+    db_session.add(seed)
+    await db_session.commit()
+
+    # 1. Farmer submits a seed purchase order
+    purchase_resp = await client.post(
+        "/api/v1/farmer/seeds/purchase",
+        headers=auth_headers(active_farmer),
+        json={
+            "seed_id": str(seed.id),
+            "quantity_kg": 10,
+            "payment_method": "warehouse",
+        },
+    )
+    assert purchase_resp.status_code == 201, purchase_resp.text
+    order_id = purchase_resp.json()["data"]["order_id"]
+
+    # 2. Farmer registers a new crop
+    crop_resp = await client.post(
+        "/api/v1/farmer/crops",
+        headers=auth_headers(active_farmer),
+        json={
+            "crop_type": "Maize",
+            "crop_name": "Kharif Maize",
+            "acres": 1.5,
+            "sowing_date": str(date.today()),
+        },
+    )
+    assert crop_resp.status_code == 201, crop_resp.text
+
+    # 3. Manager marks the seed purchase paid and creates a manual bill
+    pay_purchase_resp = await client.patch(
+        f"/api/v1/seed-purchases/{order_id}/status",
+        headers=auth_headers(manager),
+        json={"payment_status": "paid"},
+    )
+    assert pay_purchase_resp.status_code == 200, pay_purchase_resp.text
+
+    bill_resp = await client.post(
+        "/api/v1/transactions",
+        headers=auth_headers(manager),
+        json={
+            "farmer_id": str(active_farmer.id),
+            "amount": "250.00",
+            "direction": "debit",
+            "reference_type": "billing",
+            "description": "Manager soil test fee",
+        },
+    )
+    assert bill_resp.status_code == 201, bill_resp.text
+
+    # 4. Super Admin receives persistent notifications for every important operation
+    admin_notifs = await client.get(
+        "/api/v1/notifications?page=1&page_size=50",
+        headers=auth_headers(super_admin),
+    )
+    assert admin_notifs.status_code == 200, admin_notifs.text
+    titles = {n["title"] for n in admin_notifs.json()["data"]}
+    assert "New seed purchase order" in titles
+    assert "New crop registered" in titles
+    assert "Seed purchase status updated" in titles
+    assert "Manual bill recorded" in titles
+
+    # 5. Event Logs (audit-logs) include farmer & manager operations with actor metadata & role filter
+    farmer_logs = await client.get(
+        "/api/v1/admin/audit-logs?page=1&page_size=20&role=farmer",
+        headers=auth_headers(super_admin),
+    )
+    assert farmer_logs.status_code == 200, farmer_logs.text
+    farmer_log_rows = farmer_logs.json()["data"]
+    assert any(row["action"] == "seed_purchase.create" and row["actor_role"] == "farmer" for row in farmer_log_rows)
+    assert any(row["action"] == "crop.register" and row["actor_role"] == "farmer" for row in farmer_log_rows)
+
+    manager_logs = await client.get(
+        "/api/v1/admin/audit-logs?page=1&page_size=20&role=manager",
+        headers=auth_headers(super_admin),
+    )
+    assert manager_logs.status_code == 200, manager_logs.text
+    manager_log_rows = manager_logs.json()["data"]
+    assert any(row["action"] == "seed_purchase.status_update" and row["actor_role"] == "manager" for row in manager_log_rows)
+    assert any(row["action"] == "transaction.create" and row["actor_role"] == "manager" for row in manager_log_rows)
+
+    # 6. Farmer status filter works accurately across active / rejected
+    rejected_resp = await client.get(
+        "/api/v1/farmers?status=rejected",
+        headers=auth_headers(super_admin),
+    )
+    assert rejected_resp.status_code == 200, rejected_resp.text
+    for item in rejected_resp.json()["data"]:
+        assert item["status"] == "rejected"

@@ -8,6 +8,7 @@ seen once in production — see Master Plan §1.4,
 functions below instead.
 """
 import uuid
+from collections.abc import Iterable
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -69,13 +70,17 @@ async def notify_roles(
     type_: NotificationType = NotificationType.INFO,
     reference_type: str | None = None,
     reference_id: uuid.UUID | None = None,
+    exclude_user_ids: Iterable[uuid.UUID] | None = None,
 ) -> list[Notification]:
     """Fan-out to every active user with one of the given roles — e.g.
     notify every manager + super_admin when a farmer requests a bank
     change (ports the verified fan-out in
     agriflow-web/supabase/functions/farmer-api requestBankChange)."""
+    excluded = set(exclude_user_ids or ())
     result = await db.execute(select(User.id).where(User.role.in_(roles)))
-    user_ids = [row[0] for row in result.all()]
+    user_ids = [row[0] for row in result.all() if row[0] not in excluded]
+    if not user_ids:
+        return []
     notes = [
         Notification(
             user_id=uid,
@@ -96,3 +101,31 @@ async def notify_roles(
             {"id": str(note.id), "title": title, "message": message, "type": type_.value},
         )
     return notes
+
+
+async def notify_super_admins(
+    db: AsyncSession,
+    *,
+    actor: User | None = None,
+    title: str,
+    message: str,
+    type_: NotificationType = NotificationType.INFO,
+    reference_type: str | None = None,
+    reference_id: uuid.UUID | None = None,
+    extra_exclude_ids: Iterable[uuid.UUID] | None = None,
+) -> list[Notification]:
+    """Notify Super Admins of an operation performed by a farmer or manager,
+    excluding the acting user so admins are not spammed by their own clicks."""
+    excluded = set(extra_exclude_ids or ())
+    if actor is not None:
+        excluded.add(actor.id)
+    return await notify_roles(
+        db,
+        roles=[UserRole.SUPER_ADMIN],
+        title=title,
+        message=message,
+        type_=type_,
+        reference_type=reference_type,
+        reference_id=reference_id,
+        exclude_user_ids=excluded,
+    )

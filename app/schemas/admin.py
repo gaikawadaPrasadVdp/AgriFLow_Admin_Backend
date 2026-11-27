@@ -101,6 +101,8 @@ class ResetPasswordRequest(BaseModel):
 class AuditLogPublic(ORMBase):
     id: uuid.UUID
     user_id: uuid.UUID | None
+    actor_name: str | None = None
+    actor_role: UserRole | None = None
     action: str
     entity_type: str | None
     entity_id: uuid.UUID | None

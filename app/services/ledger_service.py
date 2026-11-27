@@ -127,6 +127,15 @@ async def mark_transaction_paid(
         reference_type="transaction",
         reference_id=txn.id,
     )
+    await notification_service.notify_super_admins(
+        db,
+        actor=actor,
+        title="Transaction settled",
+        message=f"{actor.name} settled {txn.direction.value} transaction of ₹{txn.amount} ({txn.invoice_number or txn.id}).",
+        type_=NotificationType.SUCCESS,
+        reference_type="transaction",
+        reference_id=txn.id,
+    )
     await audit_service.record(
         db, actor_id=actor.id, action="transaction.pay", entity_type="transaction", entity_id=txn.id,
         new_value={"status": txn.status.value, "amount": str(txn.amount)},
@@ -179,6 +188,15 @@ async def create_manual_transaction(
         user_id=farmer.id,
         title="New billing entry recorded",
         message=f"A {direction.value} entry of Rs. {amount} ({invoice_number}) has been recorded.",
+        type_=NotificationType.INFO,
+        reference_type="transaction",
+        reference_id=txn.id,
+    )
+    await notification_service.notify_super_admins(
+        db,
+        actor=actor,
+        title="Manual bill recorded",
+        message=f"{actor.name} recorded a ₹{amount} {direction.value} bill ({invoice_number}) for {farmer.name}.",
         type_=NotificationType.INFO,
         reference_type="transaction",
         reference_id=txn.id,

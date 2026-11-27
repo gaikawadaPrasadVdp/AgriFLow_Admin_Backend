@@ -6,9 +6,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import NotFoundError
 from app.models.crop import DEFAULT_VISIT_MONTHS, VISIT_MONTHS_BY_CROP, Crop, FarmVisit
+from app.models.enums import NotificationType, UserRole
 from app.models.user import FarmerProfile, User
 from app.schemas.common import PageParams
-from app.services import audit_service
+from app.services import audit_service, notification_service
 
 
 async def register_crop(
@@ -76,6 +77,15 @@ async def register_crop(
                 scheduled_date=sowing_date + timedelta(days=30 * month),
             )
         )
+    await notification_service.notify_roles(
+        db,
+        roles=[UserRole.MANAGER, UserRole.SUPER_ADMIN],
+        title="New crop registered",
+        message=f"{farmer.name} registered {acres} acres of {crop_name or crop_type}.",
+        type_=NotificationType.INFO,
+        reference_type="crop",
+        reference_id=crop.id,
+    )
     await audit_service.record(db, actor_id=farmer.id, action="crop.register", entity_type="crop", entity_id=crop.id)
     await db.flush()
     return crop
@@ -152,6 +162,15 @@ async def schedule_visit(db: AsyncSession, *, manager: User, visit_id: uuid.UUID
         visit.staff_id = staff_id
     if scheduled_date is not None:
         visit.scheduled_date = scheduled_date
+    await notification_service.notify_super_admins(
+        db,
+        actor=manager,
+        title="Farm visit rescheduled",
+        message=f"{manager.name} updated farm visit date to {visit.scheduled_date}.",
+        type_=NotificationType.INFO,
+        reference_type="farm_visit",
+        reference_id=visit.id,
+    )
     await audit_service.record(db, actor_id=manager.id, action="visit.schedule", entity_type="farm_visit", entity_id=visit.id)
     await db.flush()
     return visit
@@ -191,6 +210,15 @@ async def complete_visit(
         user_id=visit.farmer_id,
         title="Field inspection",
         message=f"Officer review for {crop_label} is now available.",
+        type_=NotificationType.SUCCESS,
+        reference_type="farm_visit",
+        reference_id=visit.id,
+    )
+    await notification_service.notify_super_admins(
+        db,
+        actor=manager,
+        title="Farm visit completed",
+        message=f"{manager.name} completed farm visit for {crop_label} ({verified_acres} acres verified).",
         type_=NotificationType.SUCCESS,
         reference_type="farm_visit",
         reference_id=visit.id,
@@ -273,6 +301,16 @@ async def create_visit(
             reference_type="farm_visit",
             reference_id=visit.id,
         )
+    await notification_service.notify_super_admins(
+        db,
+        actor=manager,
+        title="Farm visit scheduled",
+        message=f"{manager.name} scheduled a farm visit for {crop.crop_name or crop.crop_type} on {scheduled_date}.",
+        type_=NotificationType.INFO,
+        reference_type="farm_visit",
+        reference_id=visit.id,
+        extra_exclude_ids=[staff_id] if staff_id is not None else None,
+    )
 
     await audit_service.record(
         db, actor_id=manager.id, action="visit.create", entity_type="farm_visit", entity_id=visit.id,

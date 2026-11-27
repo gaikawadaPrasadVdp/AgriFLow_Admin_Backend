@@ -10,7 +10,7 @@ from app.core.database import session_scope
 from app.core.dependencies import ActiveUser
 from app.core.exceptions import UnauthorizedError
 from app.core.logging import get_logger
-from app.core.redis import get_redis
+from app.core.redis import get_redis, is_available, mark_unavailable
 from app.models.enums import UserRole, UserStatus
 from app.models.user import User
 from app.schemas.common import SuccessResponse
@@ -54,8 +54,21 @@ async def _resolve_subscriber(ticket: str) -> tuple[uuid.UUID, UserRole]:
 
 
 async def _event_stream(request: Request, channels: list[str]) -> AsyncGenerator[str, None]:
-    pubsub = get_redis().pubsub()
-    await pubsub.subscribe(*channels)
+    pubsub = None
+    if is_available():
+        try:
+            pubsub = get_redis().pubsub()
+            await pubsub.subscribe(*channels)
+        except Exception as exc:
+            mark_unavailable()
+            logger.warning("sse_redis_subscribe_failed", error=str(exc))
+            if pubsub is not None:
+                try:
+                    await pubsub.aclose()
+                except Exception:
+                    pass
+                pubsub = None
+
     try:
         yield ": connected\n\n"
         idle = 0.0
@@ -63,9 +76,23 @@ async def _event_stream(request: Request, channels: list[str]) -> AsyncGenerator
             if await request.is_disconnected():
                 break
 
-            message = await pubsub.get_message(
-                ignore_subscribe_messages=True, timeout=POLL_SECONDS
-            )
+            if pubsub is None:
+                await asyncio.sleep(POLL_SECONDS)
+                idle += POLL_SECONDS
+                if idle >= HEARTBEAT_SECONDS:
+                    idle = 0.0
+                    yield ": keepalive\n\n"
+                continue
+
+            try:
+                message = await pubsub.get_message(
+                    ignore_subscribe_messages=True, timeout=POLL_SECONDS
+                )
+            except Exception as exc:
+                mark_unavailable()
+                logger.warning("sse_redis_read_failed", error=str(exc))
+                pubsub = None
+                continue
             if message is None:
                 idle += POLL_SECONDS
                 if idle >= HEARTBEAT_SECONDS:
@@ -83,11 +110,12 @@ async def _event_stream(request: Request, channels: list[str]) -> AsyncGenerator
     except asyncio.CancelledError:
         raise
     finally:
-        try:
-            await pubsub.unsubscribe(*channels)
-            await pubsub.aclose()
-        except Exception as exc:
-            logger.warning("sse_cleanup_failed", error=str(exc))
+        if pubsub is not None:
+            try:
+                await pubsub.unsubscribe(*channels)
+                await pubsub.aclose()
+            except Exception as exc:
+                logger.warning("sse_cleanup_failed", error=str(exc))
 
 
 @router.get("/stream")

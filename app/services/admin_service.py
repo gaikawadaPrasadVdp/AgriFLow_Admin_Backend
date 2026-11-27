@@ -176,8 +176,12 @@ async def reset_manager_password(db: AsyncSession, *, actor: User, manager_id: u
     await db.flush()
 
 
-async def list_audit_logs(db: AsyncSession, *, params: PageParams) -> tuple[list[AuditLog], int]:
+async def list_audit_logs(
+    db: AsyncSession, *, params: PageParams, role: UserRole | None = None
+) -> tuple[list[AuditLog], int]:
     filters = []
+    if role is not None:
+        filters.append(AuditLog.user_id.in_(select(User.id).where(User.role == role)))
     if params.search and params.search.strip():
         like = f"%{params.search.strip()}%"
         user_ids = select(User.id).where(or_(User.name.ilike(like), User.phone.ilike(like)))
@@ -198,8 +202,17 @@ async def list_audit_logs(db: AsyncSession, *, params: PageParams) -> tuple[list
         .offset((params.page - 1) * params.page_size)
         .limit(params.page_size)
     )
-    rows = (await db.execute(query)).scalars().all()
-    return list(rows), total
+    rows = list((await db.execute(query)).scalars().all())
+    actor_ids = {row.user_id for row in rows if row.user_id is not None}
+    if actor_ids:
+        actor_rows = (
+            await db.execute(select(User.id, User.name, User.role).where(User.id.in_(actor_ids)))
+        ).all()
+        actor_map = {uid: (uname, urole) for uid, uname, urole in actor_rows}
+        for row in rows:
+            if row.user_id in actor_map:
+                row.actor_name, row.actor_role = actor_map[row.user_id]
+    return rows, total
 
 
 async def get_dashboard(db: AsyncSession) -> dict:
@@ -328,7 +341,9 @@ async def get_monthly_report(db: AsyncSession, *, month: str) -> dict:
     seed_total = (
         await db.execute(
             select(func.coalesce(func.sum(SeedPurchase.total_amount), 0)).where(
-                SeedPurchase.created_at >= start, SeedPurchase.created_at < end
+                SeedPurchase.payment_status != PaymentStatus.FAILED,
+                SeedPurchase.created_at >= start,
+                SeedPurchase.created_at < end,
             )
         )
     ).scalar_one()

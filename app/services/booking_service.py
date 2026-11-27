@@ -334,6 +334,26 @@ async def update_booking_status(
         reference_type="booking_slot",
         reference_id=booking.id,
     )
+    if actor.role == UserRole.FARMER:
+        await notification_service.notify_roles(
+            db,
+            roles=[UserRole.MANAGER, UserRole.SUPER_ADMIN],
+            title="Booking cancelled by farmer",
+            message=f"{actor.name} cancelled their {booking.grain_type} booking ({booking.quantity_kg} kg).",
+            type_=NotificationType.WARNING,
+            reference_type="booking_slot",
+            reference_id=booking.id,
+        )
+    else:
+        await notification_service.notify_super_admins(
+            db,
+            actor=actor,
+            title="Booking status updated",
+            message=f"{actor.name} updated booking ({booking.grain_type}, {booking.quantity_kg} kg) to {new_status.value}.",
+            type_=NotificationType.SUCCESS if new_status == BookingStatus.CONFIRMED else NotificationType.INFO,
+            reference_type="booking_slot",
+            reference_id=booking.id,
+        )
     await audit_service.record(
         db,
         actor_id=actor.id,
@@ -425,6 +445,15 @@ async def update_warehouse(
         if v is not None:
             setattr(warehouse, k, v)
 
+    await notification_service.notify_super_admins(
+        db,
+        actor=actor,
+        title="Warehouse updated",
+        message=f"{actor.name} updated warehouse '{warehouse.name}' ({'active' if warehouse.is_active else 'inactive'}).",
+        type_=NotificationType.INFO if warehouse.is_active else NotificationType.WARNING,
+        reference_type="warehouse",
+        reference_id=warehouse.id,
+    )
     await audit_service.record(
         db, actor_id=actor.id, action="warehouse.update", entity_type="warehouse", entity_id=warehouse.id,
         old_value=old_val,
@@ -548,6 +577,15 @@ async def delete_slot(db: AsyncSession, *, actor: User, slot_id: uuid.UUID) -> N
         )
 
     slot.status = "cancelled"
+    await notification_service.notify_super_admins(
+        db,
+        actor=actor,
+        title="Warehouse slot cancelled",
+        message=f"{actor.name} cancelled warehouse slot for {slot.slot_date}.",
+        type_=NotificationType.WARNING,
+        reference_type="warehouse_slot",
+        reference_id=slot.id,
+    )
     await audit_service.record(
         db, actor_id=actor.id, action="warehouse_slot.delete", entity_type="warehouse_slot", entity_id=slot.id
     )
@@ -591,6 +629,15 @@ async def add_inventory(
 
     warehouse.current_load_kg += quantity_kg
     await db.flush()
+    await notification_service.notify_super_admins(
+        db,
+        actor=actor,
+        title="Warehouse inventory added",
+        message=f"{actor.name} added {quantity_kg} kg of {grain_type} to '{warehouse.name}'.",
+        type_=NotificationType.INFO,
+        reference_type="warehouse",
+        reference_id=warehouse_id,
+    )
     await audit_service.record(
         db, actor_id=actor.id, action="warehouse.inventory_add", entity_type="warehouse",
         entity_id=warehouse_id, new_value={"grain_type": grain_type, "quantity_kg": str(quantity_kg)},
@@ -614,6 +661,15 @@ async def create_slot(
     )
     db.add(slot)
     await db.flush()
+    await notification_service.notify_super_admins(
+        db,
+        actor=actor,
+        title="Warehouse slot created",
+        message=f"{actor.name} created a {capacity_kg} kg slot at '{warehouse.name}' for {slot_date}.",
+        type_=NotificationType.INFO,
+        reference_type="warehouse_slot",
+        reference_id=slot.id,
+    )
     await audit_service.record(
         db, actor_id=actor.id, action="warehouse_slot.create", entity_type="warehouse_slot",
         entity_id=slot.id, new_value={"slot_date": str(slot_date), "capacity_kg": str(capacity_kg)},
@@ -642,6 +698,15 @@ async def update_slot(
             )
         slot.capacity_kg = capacity_kg
 
+    await notification_service.notify_super_admins(
+        db,
+        actor=actor,
+        title="Warehouse slot updated",
+        message=f"{actor.name} updated warehouse slot ({slot.slot_date}) to {slot.status} ({slot.capacity_kg} kg).",
+        type_=NotificationType.INFO,
+        reference_type="warehouse_slot",
+        reference_id=slot.id,
+    )
     await audit_service.record(
         db, actor_id=actor.id, action="warehouse_slot.update", entity_type="warehouse_slot",
         entity_id=slot.id, old_value=old,

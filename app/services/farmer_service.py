@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import func, select
+from sqlalchemy import String, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -26,9 +26,20 @@ async def update_own_profile(db: AsyncSession, *, user: User, updates: dict) -> 
     profile = result.scalar_one_or_none()
     if profile is None:
         raise NotFoundError("Farmer profile not found")
+    changed: dict[str, str] = {}
     for field, value in updates.items():
         if value is not None:
             setattr(profile, field, value)
+            changed[field] = str(value)
+    if changed:
+        await audit_service.record(
+            db,
+            actor_id=user.id,
+            action="profile.update",
+            entity_type="user",
+            entity_id=user.id,
+            new_value=changed,
+        )
     await db.flush()
     return profile
 
@@ -128,9 +139,10 @@ async def list_farmers(db: AsyncSession, *, params: PageParams) -> tuple[list[Us
     query = select(User).where(User.role == UserRole.FARMER).options(selectinload(User.farmer_profile))
     count_query = select(func.count()).select_from(User).where(User.role == UserRole.FARMER)
 
-    if params.status:
-        query = query.where(User.status == params.status)
-        count_query = count_query.where(User.status == params.status)
+    if params.status and params.status.strip():
+        normalized_status = params.status.strip().lower()
+        query = query.where(func.lower(cast(User.status, String)) == normalized_status)
+        count_query = count_query.where(func.lower(cast(User.status, String)) == normalized_status)
     if params.search:
         pattern = f"%{params.search}%"
         query = query.where(User.name.ilike(pattern) | User.phone.ilike(pattern))
@@ -169,6 +181,15 @@ async def set_approval(
         title="Account status updated",
         message=f"Your account is now {new_status.value}.",
         type_=NotificationType.SUCCESS if new_status == UserStatus.ACTIVE else NotificationType.WARNING,
+    )
+    await notification_service.notify_super_admins(
+        db,
+        actor=reviewer,
+        title="Farmer account status updated",
+        message=f"{reviewer.name} set {farmer.name}'s account status to {new_status.value}.",
+        type_=NotificationType.SUCCESS if new_status == UserStatus.ACTIVE else NotificationType.WARNING,
+        reference_type="user",
+        reference_id=farmer.id,
     )
     await db.flush()
     return farmer
@@ -220,6 +241,15 @@ async def create_farmer(
             crop_address=crop_address,
         )
     )
+    await notification_service.notify_super_admins(
+        db,
+        actor=creator,
+        title="New farmer added",
+        message=f"{creator.name} created farmer account for {farmer.name} ({farmer.phone}).",
+        type_=NotificationType.INFO,
+        reference_type="user",
+        reference_id=farmer.id,
+    )
     await audit_service.record(
         db, actor_id=creator.id, action="farmer.create", entity_type="user", entity_id=farmer.id,
     )
@@ -261,6 +291,15 @@ async def update_farmer_by_admin(
                     db.add(farmer.farmer_profile)
                 setattr(farmer.farmer_profile, k, v)
 
+    await notification_service.notify_super_admins(
+        db,
+        actor=actor,
+        title="Farmer profile updated",
+        message=f"{actor.name} updated profile details for {farmer.name}.",
+        type_=NotificationType.INFO,
+        reference_type="user",
+        reference_id=farmer.id,
+    )
     await audit_service.record(
         db,
         actor_id=actor.id,

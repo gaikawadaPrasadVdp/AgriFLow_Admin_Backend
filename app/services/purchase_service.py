@@ -24,6 +24,7 @@ from app.models.enums import (
     TransactionDirection,
     TransactionReferenceType,
     TransactionStatus,
+    UserRole,
 )
 from app.models.ledger import Transaction
 from app.models.seed import Seed, SeedPurchase, SeedWarehouse
@@ -330,6 +331,15 @@ async def purchase_seeds(
         reference_type="seed_purchase",
         reference_id=purchase.id,
     )
+    await notification_service.notify_roles(
+        db,
+        roles=[UserRole.MANAGER, UserRole.SUPER_ADMIN],
+        title="New seed purchase order",
+        message=f"{farmer.name} ordered {quantity_kg} kg of {seed.name} (₹{total_amount}).",
+        type_=NotificationType.INFO,
+        reference_type="seed_purchase",
+        reference_id=purchase.id,
+    )
 
     # 7. Audit.
     await audit_service.record(
@@ -411,6 +421,24 @@ async def update_purchase_status(
             .values(status=txn_status_map[new_status])
         )
 
+    await notification_service.notify_user(
+        db,
+        user_id=purchase.farmer_id,
+        title="Seed purchase status updated",
+        message=f"Your seed order {purchase.invoice_number} (₹{purchase.total_amount}) is now {new_status.value}.",
+        type_=NotificationType.SUCCESS if new_status == PaymentStatus.PAID else NotificationType.WARNING,
+        reference_type="seed_purchase",
+        reference_id=purchase.id,
+    )
+    await notification_service.notify_super_admins(
+        db,
+        actor=admin,
+        title="Seed purchase status updated",
+        message=f"{admin.name} marked seed order {purchase.invoice_number} (₹{purchase.total_amount}) as {new_status.value}.",
+        type_=NotificationType.SUCCESS if new_status == PaymentStatus.PAID else NotificationType.WARNING,
+        reference_type="seed_purchase",
+        reference_id=purchase.id,
+    )
     await audit_service.record(
         db,
         actor_id=admin.id,
