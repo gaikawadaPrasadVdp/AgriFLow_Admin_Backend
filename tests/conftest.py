@@ -52,11 +52,15 @@ def _no_external_calls(monkeypatch):
     """No test may reach Open-Meteo or Firebase; tests that exercise those
     integrations re-enable them explicitly against a stub."""
     from app.core.config import settings
+    from app.services import weather_service
 
+    weather_service.reset_weather_state()
     monkeypatch.setattr(settings, "WEATHER_ENABLED", False)
     monkeypatch.setattr(settings, "FIREBASE_CREDENTIALS_JSON", "")
     monkeypatch.setattr(settings, "FIREBASE_CREDENTIALS_PATH", "")
     monkeypatch.setattr(settings, "GOOGLE_APPLICATION_CREDENTIALS", "")
+    yield
+    weather_service.reset_weather_state()
 
 
 @pytest_asyncio.fixture

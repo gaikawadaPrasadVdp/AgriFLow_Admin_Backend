@@ -25,7 +25,9 @@ class GrainSalePublic(ORMBase):
     wastage_kg: Decimal
     good_material_kg: Decimal
     price_per_kg: Decimal | None
+    offered_price_per_kg: Decimal | None = None
     total_amount: Decimal
+    notes: str | None = None
     status: GrainSaleStatus
     created_at: datetime
 
@@ -35,7 +37,7 @@ class GrainSaleReviewRequest(BaseModel):
     Module 8): a manager records good/bad quantity from the booking
     slot's crop_inspection, which determines wastage_kg and
     good_material_kg, then the sale moves to `approved`."""
-    booking_slot_id: uuid.UUID
+    booking_slot_id: uuid.UUID | None = None
     good_quantity_kg: Decimal = Field(ge=0)
     bad_quantity_kg: Decimal = Field(ge=0)
     rejection_reason: str | None = None
@@ -63,6 +65,7 @@ class GrainProcureRequest(BaseModel):
     raw_material_kg: Decimal = Field(gt=0)
     good_material_kg: Decimal = Field(ge=0)
     wastage_kg: Decimal = Field(ge=0)
+    warehouse_id: uuid.UUID | None = None
 
 
 class BookingInspectionRequest(BaseModel):

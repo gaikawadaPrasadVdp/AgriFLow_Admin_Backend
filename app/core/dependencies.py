@@ -14,7 +14,9 @@ from typing import Annotated
 from fastapi import Depends, Query
 from fastapi.security import OAuth2PasswordBearer
 from jose import JWTError
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.core.database import get_db
 from app.core.exceptions import ForbiddenError, UnauthorizedError
@@ -104,7 +106,11 @@ async def get_current_user(
     except (KeyError, ValueError) as exc:
         raise UnauthorizedError("Malformed token subject") from exc
 
-    user = await db.get(User, user_id)
+    user = (
+        await db.execute(
+            select(User).where(User.id == user_id).options(selectinload(User.staff_profile))
+        )
+    ).scalar_one_or_none()
     if user is None:
         raise UnauthorizedError("User no longer exists")
     if user.status == UserStatus.SUSPENDED:

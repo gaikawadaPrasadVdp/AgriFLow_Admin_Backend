@@ -55,33 +55,63 @@ async def test_rejects_disallowed_extension_even_with_allowed_content_type():
         )
 
 
-async def test_missing_supabase_config_raises_clear_error():
+async def test_missing_supabase_config_raises_clear_error(monkeypatch):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "STORAGE_PROVIDER", "supabase")
+    monkeypatch.setattr(settings, "SUPABASE_URL", "")
+    monkeypatch.setattr(settings, "SUPABASE_SERVICE_ROLE_KEY", "")
     with pytest.raises(ValidationError, match="not configured"):
         await storage.create_presigned_upload(
             bucket_key="documents", file_name="a.pdf", content_type="application/pdf", size_bytes=1000
         )
 
 
-async def test_successful_presign_calls_supabase_and_returns_url():
+async def test_upload_bytes_missing_supabase_config_fails_closed(monkeypatch):
     from app.core.config import settings
 
-    original_url = settings.SUPABASE_URL
-    original_key = settings.SUPABASE_SERVICE_ROLE_KEY
-    settings.SUPABASE_URL = "https://example.supabase.co"
-    settings.SUPABASE_SERVICE_ROLE_KEY = "fake-key"
-    try:
-        mock_response = AsyncMock()
-        mock_response.raise_for_status = lambda: None
-        mock_response.json = lambda: {"url": "/object/upload/sign/documents/fake-path?token=abc"}
+    monkeypatch.setattr(settings, "STORAGE_PROVIDER", "supabase")
+    monkeypatch.setattr(settings, "SUPABASE_URL", "")
+    monkeypatch.setattr(settings, "SUPABASE_SERVICE_ROLE_KEY", "")
+    with pytest.raises(ValidationError, match="not configured"):
+        await storage.upload_bytes(
+            bucket_key="documents", file_name="a.pdf", content_type="application/pdf", data=b"%PDF-1.4"
+        )
 
-        with patch("httpx.AsyncClient.post", new=AsyncMock(return_value=mock_response)):
-            result = await storage.create_presigned_upload(
-                bucket_key="documents", file_name="passbook.pdf", content_type="application/pdf", size_bytes=2048
+
+async def test_upload_bytes_upstream_failure_fails_closed(monkeypatch):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "STORAGE_PROVIDER", "supabase")
+    monkeypatch.setattr(settings, "SUPABASE_URL", "https://example.supabase.co")
+    monkeypatch.setattr(settings, "SUPABASE_SERVICE_ROLE_KEY", "fake-key")
+
+    mock_response = AsyncMock()
+    mock_response.status_code = 502
+
+    with patch("httpx.AsyncClient.post", new=AsyncMock(return_value=mock_response)):
+        with pytest.raises(ValidationError, match="HTTP 502"):
+            await storage.upload_bytes(
+                bucket_key="documents", file_name="a.pdf", content_type="application/pdf", data=b"%PDF-1.4"
             )
-        assert result["method"] == "PUT"
-        assert result["object_path"].startswith("farmer-documents/")
-        assert result["object_path"].endswith(".pdf")
-        assert "example.supabase.co" in result["upload_url"]
-    finally:
-        settings.SUPABASE_URL = original_url
-        settings.SUPABASE_SERVICE_ROLE_KEY = original_key
+
+
+async def test_successful_presign_calls_supabase_and_returns_url(monkeypatch):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "STORAGE_PROVIDER", "supabase")
+    monkeypatch.setattr(settings, "SUPABASE_URL", "https://example.supabase.co")
+    monkeypatch.setattr(settings, "SUPABASE_SERVICE_ROLE_KEY", "fake-key")
+
+    mock_response = AsyncMock()
+    mock_response.raise_for_status = lambda: None
+    mock_response.json = lambda: {"url": "/object/upload/sign/documents/fake-path?token=abc"}
+
+    with patch("httpx.AsyncClient.post", new=AsyncMock(return_value=mock_response)):
+        result = await storage.create_presigned_upload(
+            bucket_key="documents", file_name="passbook.pdf", content_type="application/pdf", size_bytes=2048
+        )
+    assert result["method"] == "PUT"
+    assert result["object_path"].startswith("farmer-documents/")
+    assert result["object_path"].endswith(".pdf")
+    assert "example.supabase.co" in result["upload_url"]

@@ -50,16 +50,33 @@ def _require_s3() -> bool:
     return bool(settings.S3_BUCKET and settings.S3_ACCESS_KEY_ID and settings.S3_SECRET_ACCESS_KEY)
 
 
+def _is_private_key(key: str) -> bool:
+    normalized = key.lstrip("/")
+    private_buckets = {
+        settings.STORAGE_BUCKET_DOCUMENTS,
+        settings.STORAGE_BUCKET_VISITS,
+        settings.STORAGE_BUCKET_CROP_SCANS,
+        "documents",
+        "visits",
+        "crop_scans",
+        "farmer-documents",
+        "farm-visits",
+        "crop-scans",
+    }
+    bucket_prefix = normalized.split("/", 1)[0]
+    return bucket_prefix in private_buckets
+
+
 def _s3_read_url(key: str) -> str:
-    if settings.S3_PUBLIC_BASE_URL:
+    if settings.S3_PUBLIC_BASE_URL and not _is_private_key(key):
         return f"{settings.S3_PUBLIC_BASE_URL.rstrip('/')}/{key}"
     if not _require_s3():
+        if not settings.SUPABASE_URL:
+            raise ValidationError("Storage provider is not configured for reading files")
         return f"{settings.SUPABASE_URL}/storage/v1/object/public/{key}"
-    bucket_name = key.split('/', 1)[0] if '/' in key else (settings.S3_BUCKET or "avatars")
-    object_key = key.split('/', 1)[1] if '/' in key else key
     return _s3_client().generate_presigned_url(
         "get_object",
-        Params={"Bucket": bucket_name, "Key": object_key},
+        Params={"Bucket": settings.S3_BUCKET, "Key": key},
         ExpiresIn=settings.S3_PRESIGN_EXPIRES_SECONDS,
     )
 
@@ -84,6 +101,8 @@ def presigned_download_url(object_path: str) -> str:
 
 
 def _safe_extension(file_name: str) -> str:
+    if not file_name or "/" in file_name or "\\" in file_name or ".." in file_name or "\x00" in file_name:
+        raise ValidationError("Invalid file name")
     if "." not in file_name:
         raise ValidationError("File must have an extension")
     ext = file_name.rsplit(".", 1)[-1].lower()
@@ -111,7 +130,7 @@ async def create_presigned_upload(*, bucket_key: str, file_name: str, content_ty
             raise ValidationError("S3 storage is not configured")
         upload_url = _s3_client().generate_presigned_url(
             "put_object",
-            Params={"Bucket": bucket, "Key": object_name, "ContentType": content_type},
+            Params={"Bucket": settings.S3_BUCKET, "Key": object_path, "ContentType": content_type},
             ExpiresIn=settings.S3_PRESIGN_EXPIRES_SECONDS,
         )
         return {
@@ -174,8 +193,8 @@ async def upload_bytes(
             raise ValidationError("S3 storage is not configured")
         await asyncio.to_thread(
             _s3_client().put_object,
-            Bucket=bucket,
-            Key=actual_object_name,
+            Bucket=settings.S3_BUCKET,
+            Key=object_path,
             Body=data,
             ContentType=content_type,
         )
@@ -186,7 +205,11 @@ async def upload_bytes(
             "content_type": content_type,
         }
 
-    if settings.SUPABASE_URL and settings.SUPABASE_SERVICE_ROLE_KEY:
+    # Supabase provider — fail closed when unconfigured or upstream fails
+    if not (settings.SUPABASE_URL and settings.SUPABASE_SERVICE_ROLE_KEY):
+        raise ValidationError("Supabase storage is not configured")
+
+    try:
         async with httpx.AsyncClient() as client:
             resp = await client.post(
                 f"{settings.SUPABASE_URL}/storage/v1/object/{bucket}/{actual_object_name}",
@@ -197,19 +220,15 @@ async def upload_bytes(
                 content=data,
                 timeout=30.0,
             )
-            if resp.status_code in (200, 201):
-                return {
-                    "object_path": object_path,
-                    "public_url": f"{settings.SUPABASE_URL}/storage/v1/object/public/{object_path}",
-                    "size_bytes": len(data),
-                    "content_type": content_type,
-                }
+    except httpx.HTTPError as exc:
+        raise ValidationError(f"Storage upload failed: {exc}") from exc
 
-    # Fallback response
-    base_url = settings.SUPABASE_URL or "https://oeniehlddcnxevjkjlzh.supabase.co"
+    if resp.status_code not in (200, 201):
+        raise ValidationError(f"Storage upload failed (HTTP {resp.status_code})")
+
     return {
         "object_path": object_path,
-        "public_url": f"{base_url}/storage/v1/object/public/{object_path}",
+        "public_url": read_url(object_path) or object_path,
         "size_bytes": len(data),
         "content_type": content_type,
     }

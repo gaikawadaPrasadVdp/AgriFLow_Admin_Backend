@@ -37,6 +37,12 @@ class FarmVisitPublic(ORMBase):
     status: VisitStatus
     verified_acres: Decimal | None
     report: str | None
+    notes: str | None = None
+    image_path: str | None = None
+    image_url: str | None = None
+    diagnosis: str | None = None
+    recommendation: str | None = None
+    created_at: datetime | None = None
 
 
 class VisitScheduleUpdate(BaseModel):
@@ -49,6 +55,8 @@ class VisitCompleteRequest(BaseModel):
     report: str = Field(min_length=1)
     diagnosis: str | None = None
     recommendation: str | None = None
+    image_path: str | None = None
+    actual_date: date | None = None
 
 
 class FarmVisitCreate(BaseModel):

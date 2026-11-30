@@ -3,6 +3,7 @@ Upload bucket authorization and private KYC storage security tests.
 Verifies Issue #4 (Private KYC Storage) and Issue #5 (Upload Authorization Matrix).
 """
 import io
+
 import pytest
 
 from app.core.config import settings

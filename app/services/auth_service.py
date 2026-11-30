@@ -20,10 +20,8 @@ from app.core.exceptions import ConflictError, ForbiddenError, UnauthorizedError
 from app.core.security import (
     create_access_token,
     generate_opaque_refresh_token,
-    hash_password,
     hash_password_async,
     needs_rehash,
-    verify_password,
     verify_password_async,
 )
 from app.models.enums import UserRole, UserStatus
@@ -83,8 +81,16 @@ async def authenticate(db: AsyncSession, *, phone: str, password: str) -> User:
     # converted, since it requires the plaintext password.
     if needs_rehash(user.password_hash):
         user.password_hash = await hash_password_async(password)
-        await db.flush()
 
+    await audit_service.record(
+        db,
+        actor_id=user.id,
+        action="user.login",
+        entity_type="user",
+        entity_id=user.id,
+        new_value={"role": user.role.value, "name": user.name},
+    )
+    await db.flush()
     return user
 
 

@@ -2,6 +2,7 @@ import asyncio
 import os
 import sys
 import time
+
 import numpy as np
 
 os.environ["DATABASE_URL"] = "postgresql+asyncpg://postgres:password@localhost:5432/agriflow_test"
@@ -11,8 +12,9 @@ os.environ["JWT_SECRET_KEY"] = "benchmark-secret-key-12345678901234567890"
 
 sys.path.insert(0, r"c:\Users\HP\.gemini\antigravity-ide\scratch\agriflow-backend")
 
-from httpx import ASGITransport, AsyncClient
-import app.main as m
+from httpx import ASGITransport, AsyncClient  # noqa: E402
+
+import app.main as m  # noqa: E402
 
 TEST_PHONE = "9990001234"
 TEST_PASS = "BenchmarkPass123!"
@@ -40,7 +42,7 @@ async def run_concurrent_logins(concurrency_level):
             while not stop_event.is_set():
                 t0 = time.perf_counter()
                 try:
-                    res = await client.get("/health/ready")
+                    await client.get("/health/ready")
                     elapsed = (time.perf_counter() - t0) * 1000
                     bg_latencies.append(elapsed)
                 except Exception:
@@ -62,7 +64,7 @@ async def run_concurrent_logins(concurrency_level):
                     latencies.append((t1 - t0) * 1000)
                 else:
                     errors += 1
-            except Exception as e:
+            except Exception:
                 errors += 1
 
         t_start = time.perf_counter()

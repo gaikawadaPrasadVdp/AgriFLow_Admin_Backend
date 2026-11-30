@@ -101,6 +101,10 @@ class ResetPasswordRequest(BaseModel):
 class AuditLogPublic(ORMBase):
     id: uuid.UUID
     user_id: uuid.UUID | None
+    actor_name: str | None = None
+    actor_role: str | None = None
+    name: str | None = None
+    role: str | None = None
     action: str
     entity_type: str | None
     entity_id: uuid.UUID | None
@@ -126,6 +130,8 @@ class AdminDashboardResponse(BaseModel):
     pending_payments: int
     active_crops: int
     visits_today: int
+    activity_7d: list[dict] = Field(default_factory=list)
+    crop_distribution: list[dict] = Field(default_factory=list)
 
 
 class MonthlyReportResponse(BaseModel):

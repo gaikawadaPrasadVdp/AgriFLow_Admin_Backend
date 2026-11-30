@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.core.dependencies import Pagination, require_permission
+from app.integrations import storage
 from app.schemas.common import MessageResponse, PaginatedResponse, SuccessResponse
 from app.schemas.common import Pagination as PaginationSchema
 from app.schemas.crop import (
@@ -19,6 +20,13 @@ from app.services import crop_service
 router = APIRouter(prefix="/farm-visits", tags=["farm-visits"])
 
 
+def _visit_public(visit) -> FarmVisitPublic:
+    out = FarmVisitPublic.model_validate(visit)
+    if visit.image_path:
+        out.image_url = storage.read_url(visit.image_path)
+    return out
+
+
 @router.get("", response_model=PaginatedResponse[FarmVisitPublic])
 async def list_farm_visits(
     params: Pagination,
@@ -28,7 +36,7 @@ async def list_farm_visits(
     visits, total = await crop_service.list_visits_for_actor(db, actor=actor, params=params)
     total_pages = (total + params.page_size - 1) // params.page_size if total else 0
     return PaginatedResponse(
-        data=[FarmVisitPublic.model_validate(v) for v in visits],
+        data=[_visit_public(v) for v in visits],
         pagination=PaginationSchema(
             page=params.page, page_size=params.page_size, total=total, total_pages=total_pages
         ),
@@ -45,7 +53,7 @@ async def schedule_visit(
     visit = await crop_service.schedule_visit(
         db, manager=manager, visit_id=visit_id, staff_id=body.staff_id, scheduled_date=body.scheduled_date
     )
-    return SuccessResponse(data=FarmVisitPublic.model_validate(visit))
+    return SuccessResponse(data=_visit_public(visit))
 
 
 @router.patch("/{visit_id}/complete", response_model=SuccessResponse[FarmVisitPublic])
@@ -58,8 +66,9 @@ async def complete_visit(
     visit = await crop_service.complete_visit(
         db, manager=manager, visit_id=visit_id, verified_acres=body.verified_acres, report=body.report,
         diagnosis=body.diagnosis, recommendation=body.recommendation,
+        image_path=body.image_path, actual_date=body.actual_date,
     )
-    return SuccessResponse(data=FarmVisitPublic.model_validate(visit))
+    return SuccessResponse(data=_visit_public(visit))
 
 
 @router.post("", response_model=SuccessResponse[FarmVisitPublic], status_code=201)
@@ -72,7 +81,7 @@ async def create_visit(
         db, manager=manager, crop_id=body.crop_id, visit_month=body.visit_month,
         scheduled_date=body.scheduled_date, staff_id=body.staff_id,
     )
-    return SuccessResponse(data=FarmVisitPublic.model_validate(visit))
+    return SuccessResponse(data=_visit_public(visit))
 
 
 @router.post("/reminders", response_model=MessageResponse)

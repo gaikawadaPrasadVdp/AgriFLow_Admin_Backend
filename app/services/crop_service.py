@@ -6,9 +6,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import NotFoundError
 from app.models.crop import DEFAULT_VISIT_MONTHS, VISIT_MONTHS_BY_CROP, Crop, FarmVisit
-from app.models.user import User
+from app.models.user import FarmerProfile, User
 from app.schemas.common import PageParams
-from app.services import audit_service
+from app.services import audit_service, region_scope
+
+
+async def _get_total_landholding(db: AsyncSession, farmer_id: uuid.UUID) -> float:
+    profile = (
+        await db.execute(select(FarmerProfile).where(FarmerProfile.user_id == farmer_id))
+    ).scalar_one_or_none()
+    if profile and profile.acres_of_land:
+        return float(profile.acres_of_land)
+    return 0.0
 
 
 async def register_crop(
@@ -24,24 +33,23 @@ async def register_crop(
     notes: str | None = None,
 ) -> Crop:
     # SSS-008: Validate total crop acreage against farmer's registered landholding
-    if farmer.farmer_profile and farmer.farmer_profile.acres_of_land:
-        total_land = float(farmer.farmer_profile.acres_of_land)
-        if total_land > 0:
-            active_acres = (
-                await db.execute(
-                    select(func.coalesce(func.sum(Crop.acres), 0.0)).where(
-                        Crop.farmer_id == farmer.id,
-                        Crop.deleted_at.is_(None),
-                    )
+    total_land = await _get_total_landholding(db, farmer.id)
+    if total_land > 0:
+        active_acres = (
+            await db.execute(
+                select(func.coalesce(func.sum(Crop.acres), 0.0)).where(
+                    Crop.farmer_id == farmer.id,
+                    Crop.deleted_at.is_(None),
                 )
-            ).scalar() or 0.0
-            if float(active_acres) + float(acres) > total_land + 0.001:
-                from app.core.exceptions import ValidationError
+            )
+        ).scalar() or 0.0
+        if float(active_acres) + float(acres) > total_land + 0.001:
+            from app.core.exceptions import ValidationError
 
-                remaining = max(0.0, total_land - float(active_acres))
-                raise ValidationError(
-                    f"Crop area ({float(acres):.1f} acres) exceeds remaining available land ({remaining:.1f} acres of {total_land:.1f} total registered acres)."
-                )
+            remaining = max(0.0, total_land - float(active_acres))
+            raise ValidationError(
+                f"Crop area ({float(acres):.1f} acres) exceeds remaining available land ({remaining:.1f} acres of {total_land:.1f} total registered acres)."
+            )
 
     crop = Crop(
         farmer_id=farmer.id,
@@ -85,9 +93,10 @@ async def list_crops_for_actor(
     if actor.role.value == "farmer":
         query = query.where(Crop.farmer_id == actor.id)
         count_query = count_query.where(Crop.farmer_id == actor.id)
-    # manager/super_admin see all crops today; regional filtering via
-    # staff_profiles.assigned_region is a deferred decision — see Master
-    # Plan §5 / §14.
+    else:
+        query, count_query = await region_scope.apply_farmer_id_region_scope(
+            db, query, count_query, actor=actor, farmer_id_col=Crop.farmer_id
+        )
     if not include_deleted:
         query = query.where(Crop.deleted_at.is_(None))
         count_query = count_query.where(Crop.deleted_at.is_(None))
@@ -113,6 +122,10 @@ async def list_visits_for_actor(
     if actor.role.value == "farmer":
         query = query.where(FarmVisit.farmer_id == actor.id)
         count_query = count_query.where(FarmVisit.farmer_id == actor.id)
+    else:
+        query, count_query = await region_scope.apply_farmer_id_region_scope(
+            db, query, count_query, actor=actor, farmer_id_col=FarmVisit.farmer_id
+        )
     if params.status:
         query = query.where(FarmVisit.status == params.status)
         count_query = count_query.where(FarmVisit.status == params.status)
@@ -148,6 +161,8 @@ async def complete_visit(
     report: str,
     diagnosis: str | None = None,
     recommendation: str | None = None,
+    image_path: str | None = None,
+    actual_date=None,
 ) -> FarmVisit:
     from datetime import date
 
@@ -160,11 +175,13 @@ async def complete_visit(
     visit.status = VisitStatus.COMPLETED
     visit.verified_acres = verified_acres
     visit.report = report
-    visit.actual_date = visit.actual_date or date.today()
+    visit.actual_date = actual_date or visit.actual_date or date.today()
     if diagnosis is not None:
         visit.diagnosis = diagnosis
     if recommendation is not None:
         visit.recommendation = recommendation
+    if image_path is not None:
+        visit.image_path = image_path
 
     crop = await db.get(Crop, visit.crop_id)
     crop_label = (crop.crop_name or crop.crop_type) if crop else "your crop"
@@ -343,8 +360,8 @@ async def update_own_crop(db: AsyncSession, *, farmer: User, crop_id: uuid.UUID,
     if has_comment:
         # farmer_comment=None means "clear it" (empty string was coerced to None by validator)
         crop.farmer_comment = farmer_comment
-    if "acres" in updates and farmer.farmer_profile and farmer.farmer_profile.acres_of_land:
-        total_land = float(farmer.farmer_profile.acres_of_land)
+    if "acres" in updates:
+        total_land = await _get_total_landholding(db, farmer.id)
         new_acres = float(updates["acres"])
         if total_land > 0:
             other_acres = (

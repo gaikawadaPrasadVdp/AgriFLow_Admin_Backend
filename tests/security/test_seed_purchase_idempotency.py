@@ -7,9 +7,8 @@ import uuid
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import select
 
-from app.core.exceptions import ConflictError, InsufficientStockError
 from app.models.ledger import IdempotencyRecord, Transaction
 from app.models.seed import Seed, SeedPurchase, SeedWarehouse
 from app.models.warehouse import Warehouse
