@@ -3,7 +3,8 @@ import json
 import uuid
 from collections.abc import AsyncGenerator
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, HTTPException, Query, Request
+from redis.exceptions import RedisError
 from starlette.responses import StreamingResponse
 
 from app.core.database import session_scope
@@ -27,7 +28,11 @@ POLL_SECONDS = 0.5
 
 @router.post("/ticket", response_model=SuccessResponse[StreamTicketResponse])
 async def create_stream_ticket(user: ActiveUser):
-    ticket = await event_service.issue_ticket(user.id)
+    try:
+        ticket = await event_service.issue_ticket(user.id)
+    except RedisError as exc:
+        logger.warning("sse_ticket_redis_unavailable", error=str(exc))
+        raise HTTPException(status_code=503, detail="Real-time event stream is temporarily unavailable") from exc
     return SuccessResponse(
         data=StreamTicketResponse(ticket=ticket, expires_in=event_service.TICKET_TTL_SECONDS)
     )
