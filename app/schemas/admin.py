@@ -102,9 +102,9 @@ class AuditLogPublic(ORMBase):
     id: uuid.UUID
     user_id: uuid.UUID | None
     actor_name: str | None = None
-    actor_role: str | None = None
+    actor_role: UserRole | str | None = None
     name: str | None = None
-    role: str | None = None
+    role: UserRole | str | None = None
     action: str
     entity_type: str | None
     entity_id: uuid.UUID | None
@@ -140,6 +140,15 @@ class MonthlyReportResponse(BaseModel):
     total_grain_sales_amount: Decimal
     total_bookings: int
     new_farmers: int
+
+
+class TransactionCreateRequest(BaseModel):
+    farmer_id: uuid.UUID
+    amount: Decimal = Field(..., gt=0, max_digits=14, decimal_places=2)
+    direction: TransactionDirection
+    reference_type: TransactionReferenceType = TransactionReferenceType.BILLING
+    description: str | None = Field(default=None, max_length=1000)
+    status: TransactionStatus = TransactionStatus.PENDING
 
 
 class TransactionPayRequest(BaseModel):

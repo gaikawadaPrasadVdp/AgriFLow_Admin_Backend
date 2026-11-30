@@ -8,6 +8,7 @@ from app.core import cache
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.dependencies import Pagination, require_permission
+from app.models.enums import UserRole
 from app.schemas.admin import (
     AdminDashboardResponse,
     AuditLogPublic,
@@ -121,8 +122,9 @@ async def get_audit_logs(
     params: Pagination,
     _: Annotated[object, Depends(require_permission("audit.read"))],
     db: Annotated[AsyncSession, Depends(get_db)],
+    role: UserRole | None = Query(default=None),
 ):
-    logs, total = await admin_service.list_audit_logs(db, params=params)
+    logs, total = await admin_service.list_audit_logs(db, params=params, role=role)
     total_pages = (total + params.page_size - 1) // params.page_size if total else 0
     return PaginatedResponse(
         data=[AuditLogPublic.model_validate(log) for log in logs],

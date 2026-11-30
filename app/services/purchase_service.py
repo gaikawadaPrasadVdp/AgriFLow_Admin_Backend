@@ -16,7 +16,7 @@ import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
 
-from sqlalchemy import bindparam, delete, func, select
+from sqlalchemy import String, bindparam, cast, delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ConflictError, InsufficientStockError, NotFoundError, ValidationError
@@ -26,6 +26,7 @@ from app.models.enums import (
     TransactionDirection,
     TransactionReferenceType,
     TransactionStatus,
+    UserRole,
 )
 from app.models.ledger import IdempotencyRecord, Transaction
 from app.models.seed import Seed, SeedPurchase, SeedWarehouse
@@ -332,6 +333,15 @@ async def purchase_seeds(
         reference_type="seed_purchase",
         reference_id=purchase.id,
     )
+    await notification_service.notify_roles(
+        db,
+        roles=[UserRole.MANAGER, UserRole.SUPER_ADMIN],
+        title="New seed purchase order",
+        message=f"{farmer.name} ordered {quantity_kg} kg of {seed.name} (₹{total_amount}).",
+        type_=NotificationType.INFO,
+        reference_type="seed_purchase",
+        reference_id=purchase.id,
+    )
 
     # 7. Audit.
     await audit_service.record(
@@ -489,14 +499,29 @@ async def purchase_seeds_idempotent(
 
 
 async def list_purchases_for_actor(db: AsyncSession, *, actor: User, params: PageParams) -> tuple[list[SeedPurchase], int]:
-    query = select(SeedPurchase)
-    count_query = select(func.count()).select_from(SeedPurchase)
+    filters = []
     if actor.role.value == "farmer":
-        query = query.where(SeedPurchase.farmer_id == actor.id)
-        count_query = count_query.where(SeedPurchase.farmer_id == actor.id)
-    if params.status:
-        query = query.where(SeedPurchase.payment_status == params.status)
-        count_query = count_query.where(SeedPurchase.payment_status == params.status)
+        filters.append(SeedPurchase.farmer_id == actor.id)
+    if params.status and params.status.strip():
+        filters.append(func.lower(cast(SeedPurchase.payment_status, String)) == params.status.strip().lower())
+    if params.search and params.search.strip():
+        like = f"%{params.search.strip()}%"
+        farmer_ids = select(User.id).where(or_(User.name.ilike(like), User.phone.ilike(like)))
+        seed_ids = select(Seed.id).where(
+            or_(Seed.name.ilike(like), Seed.variety.ilike(like), Seed.crop_type.ilike(like))
+        )
+        filters.append(
+            or_(
+                SeedPurchase.invoice_number.ilike(like),
+                SeedPurchase.transaction_id.ilike(like),
+                SeedPurchase.payment_method.ilike(like),
+                SeedPurchase.farmer_id.in_(farmer_ids),
+                SeedPurchase.seed_id.in_(seed_ids),
+            )
+        )
+
+    query = select(SeedPurchase).where(*filters)
+    count_query = select(func.count()).select_from(SeedPurchase).where(*filters)
 
     total = (await db.execute(count_query)).scalar_one()
     query = query.order_by(SeedPurchase.created_at.desc()).offset((params.page - 1) * params.page_size).limit(params.page_size)
@@ -522,16 +547,38 @@ async def update_purchase_status(
         if new_status == PaymentStatus.FAILED:
             seed.stock_kg += purchase.quantity_kg
 
-    if new_status == PaymentStatus.PAID:
+    txn_status_map = {
+        PaymentStatus.PAID: TransactionStatus.COMPLETED,
+        PaymentStatus.FAILED: TransactionStatus.FAILED,
+    }
+    if new_status in txn_status_map:
         await db.execute(
             Transaction.__table__.update()
             .where(
                 Transaction.reference_type == TransactionReferenceType.SEED_PURCHASE,
                 Transaction.reference_id == purchase.id,
             )
-            .values(status=TransactionStatus.COMPLETED)
+            .values(status=txn_status_map[new_status])
         )
 
+    await notification_service.notify_user(
+        db,
+        user_id=purchase.farmer_id,
+        title="Seed purchase status updated",
+        message=f"Your seed order {purchase.invoice_number} (₹{purchase.total_amount}) is now {new_status.value}.",
+        type_=NotificationType.SUCCESS if new_status == PaymentStatus.PAID else NotificationType.WARNING,
+        reference_type="seed_purchase",
+        reference_id=purchase.id,
+    )
+    await notification_service.notify_super_admins(
+        db,
+        actor=admin,
+        title="Seed purchase status updated",
+        message=f"{admin.name} marked seed order {purchase.invoice_number} (₹{purchase.total_amount}) as {new_status.value}.",
+        type_=NotificationType.SUCCESS if new_status == PaymentStatus.PAID else NotificationType.WARNING,
+        reference_type="seed_purchase",
+        reference_id=purchase.id,
+    )
     await audit_service.record(
         db,
         actor_id=admin.id,

@@ -84,3 +84,36 @@ async def test_rejected_grain_sale_cannot_be_paid(db_session, active_farmer, sup
 
     with pytest.raises(InvalidStateTransitionError):
         await grain_sale_service.pay_grain_sale(db_session, manager=super_admin, sale_id=sale.id, payment_reference=None)
+
+
+async def test_procured_grain_sale_can_be_reviewed_and_rejected_without_booking_slot(db_session, active_farmer, super_admin):
+    await market_rate_service.set_rate(
+        db_session, admin=super_admin, crop_type="Cotton", grade=GrainGrade.A,
+        price_per_kg=Decimal("49.00"), effective_date=date(2020, 1, 1),
+    )
+    sale = await grain_sale_service.procure_grain(
+        db_session, manager=super_admin, farmer_id=active_farmer.id,
+        grain_type="Cotton", grade=GrainGrade.A,
+        raw_material_kg=Decimal("100"), good_material_kg=Decimal("92"), wastage_kg=Decimal("8"),
+    )
+    assert sale.status.value == "received"
+
+    rejected = await grain_sale_service.review_grain_sale(
+        db_session, manager=super_admin, sale_id=sale.id, booking_slot_id=None,
+        good_quantity_kg=Decimal("92"), bad_quantity_kg=Decimal("8"),
+        rejection_reason="Rejected during inspection", approve=False,
+    )
+    assert rejected.status.value == "rejected"
+
+    sale2 = await grain_sale_service.procure_grain(
+        db_session, manager=super_admin, farmer_id=active_farmer.id,
+        grain_type="Cotton", grade=GrainGrade.A,
+        raw_material_kg=Decimal("100"), good_material_kg=Decimal("92"), wastage_kg=Decimal("8"),
+    )
+    approved = await grain_sale_service.review_grain_sale(
+        db_session, manager=super_admin, sale_id=sale2.id, booking_slot_id=None,
+        good_quantity_kg=Decimal("92"), bad_quantity_kg=Decimal("8"),
+        rejection_reason=None, approve=True,
+    )
+    assert approved.status.value == "approved"
+    assert approved.total_amount == Decimal("4508.00")

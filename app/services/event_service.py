@@ -16,6 +16,7 @@ clients consume it with a plain streamed HTTP request.
 from __future__ import annotations
 
 import json
+import time
 import uuid
 from decimal import Decimal
 from typing import Any
@@ -30,6 +31,10 @@ logger = get_logger(__name__)
 CHANNEL_PREFIX = "events"
 TICKET_PREFIX = "sse:ticket"
 TICKET_TTL_SECONDS = 30
+
+# In-process fallback ticket cache used when Redis is unavailable so
+# POST /api/v1/events/ticket degrades cleanly without returning 500.
+_local_tickets: dict[str, tuple[uuid.UUID, float]] = {}
 
 EVENT_NOTIFICATION = "notification.created"
 EVENT_DASHBOARD = "dashboard.changed"
@@ -81,23 +86,54 @@ async def publish_dashboard_changed(reason: str) -> None:
     )
 
 
+def _prune_local_tickets(now: float) -> None:
+    expired = [k for k, (_uid, exp) in _local_tickets.items() if exp <= now]
+    for k in expired:
+        _local_tickets.pop(k, None)
+
+
 async def issue_ticket(user_id: uuid.UUID) -> str:
     """Single-use, 30-second handshake token for EventSource, which cannot
     send an Authorization header. Keeps the bearer token out of the URL
     (and therefore out of proxy logs and browser history)."""
     ticket = uuid.uuid4().hex
-    await get_redis().set(f"{TICKET_PREFIX}:{ticket}", str(user_id), ex=TICKET_TTL_SECONDS)
+    if settings.LIVE_UPDATES_ENABLED and is_available():
+        try:
+            await get_redis().set(f"{TICKET_PREFIX}:{ticket}", str(user_id), ex=TICKET_TTL_SECONDS)
+            mark_available()
+            return ticket
+        except Exception as exc:
+            mark_unavailable()
+            logger.warning("event_ticket_redis_failed", error=str(exc))
+
+    now = time.monotonic()
+    _prune_local_tickets(now)
+    _local_tickets[ticket] = (user_id, now + TICKET_TTL_SECONDS)
     return ticket
 
 
 async def redeem_ticket(ticket: str) -> uuid.UUID | None:
-    redis = get_redis()
-    redis_key = f"{TICKET_PREFIX}:{ticket}"
-    user_id = await redis.get(redis_key)
-    if user_id is None:
+    now = time.monotonic()
+    _prune_local_tickets(now)
+    local_entry = _local_tickets.pop(ticket, None)
+    if local_entry is not None:
+        uid, expires_at = local_entry
+        return uid if expires_at > now else None
+
+    if not is_available():
         return None
-    await redis.delete(redis_key)
+
     try:
+        redis = get_redis()
+        redis_key = f"{TICKET_PREFIX}:{ticket}"
+        user_id = await redis.get(redis_key)
+        if user_id is None:
+            return None
+        await redis.delete(redis_key)
+        mark_available()
         return uuid.UUID(user_id)
-    except ValueError:
+    except (ValueError, Exception) as exc:
+        if not isinstance(exc, ValueError):
+            mark_unavailable()
+            logger.warning("event_ticket_redeem_failed", error=str(exc))
         return None

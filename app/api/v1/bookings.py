@@ -1,7 +1,8 @@
 import uuid
+from datetime import date
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
@@ -45,8 +46,11 @@ async def list_bookings(
     params: Pagination,
     actor: Annotated[object, Depends(require_permission("booking.read"))],
     db: Annotated[AsyncSession, Depends(get_db)],
+    booking_date: date | None = Query(default=None),
 ):
-    bookings, total = await booking_service.list_bookings_for_actor(db, actor=actor, params=params)
+    bookings, total = await booking_service.list_bookings_for_actor(
+        db, actor=actor, params=params, booking_date=booking_date
+    )
     total_pages = (total + params.page_size - 1) // params.page_size if total else 0
     return PaginatedResponse(
         data=[BookingPublic.model_validate(b) for b in bookings],

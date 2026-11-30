@@ -24,9 +24,9 @@ from app.core.security import (
     needs_rehash,
     verify_password_async,
 )
-from app.models.enums import UserRole, UserStatus
+from app.models.enums import NotificationType, UserRole, UserStatus
 from app.models.user import FarmerProfile, RefreshToken, User
-from app.services import audit_service, otp_service
+from app.services import audit_service, notification_service, otp_service
 
 
 def _hash_refresh_token(token: str) -> str:
@@ -58,6 +58,15 @@ async def register_farmer(db: AsyncSession, *, name: str, phone: str, email: str
     await db.flush()
 
     db.add(FarmerProfile(user_id=user.id, acres_of_land=Decimal("0")))
+    await notification_service.notify_roles(
+        db,
+        roles=[UserRole.MANAGER, UserRole.SUPER_ADMIN],
+        title="New farmer registration",
+        message=f"{user.name} ({user.phone}) registered and awaits approval.",
+        type_=NotificationType.INFO,
+        reference_type="user",
+        reference_id=user.id,
+    )
     await audit_service.record(db, actor_id=user.id, action="user.register", entity_type="user", entity_id=user.id)
     await db.flush()
     return user

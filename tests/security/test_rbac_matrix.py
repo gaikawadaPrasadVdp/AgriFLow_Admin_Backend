@@ -201,6 +201,17 @@ ENDPOINTS: list[tuple[str, str, set[str], dict | None]] = [
         {"good_quantity_kg": "9", "bad_quantity_kg": "1"},
     ),
     ("PATCH", f"/api/v1/transactions/{_ID}/pay", {MANAGER, SUPER_ADMIN}, {}),
+    (
+        "POST",
+        "/api/v1/transactions",
+        {MANAGER, SUPER_ADMIN},
+        {
+            "farmer_id": _ID,
+            "amount": "500.00",
+            "direction": "credit",
+            "reference_type": "billing",
+        },
+    ),
     ("GET", f"/api/v1/warehouses/{_ID}", {MANAGER, SUPER_ADMIN}, None),
     ("PATCH", f"/api/v1/warehouses/{_ID}", {MANAGER, SUPER_ADMIN}, {"name": "W-Updated"}),
     ("GET", f"/api/v1/warehouses/{_ID}/inventory", {MANAGER, SUPER_ADMIN}, None),

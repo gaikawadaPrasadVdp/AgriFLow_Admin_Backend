@@ -13,7 +13,7 @@ import uuid
 from datetime import date, timedelta
 from decimal import Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import String, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -76,12 +76,25 @@ async def create_manager(
 
 
 async def list_managers(db: AsyncSession, *, params: PageParams) -> tuple[list[User], int]:
-    query = (
-        select(User)
-        .where(User.role.in_([UserRole.MANAGER, UserRole.SUPER_ADMIN]))
-        .options(selectinload(User.staff_profile))
-    )
-    count_query = select(func.count()).select_from(User).where(User.role.in_([UserRole.MANAGER, UserRole.SUPER_ADMIN]))
+    filters = [User.role.in_([UserRole.MANAGER, UserRole.SUPER_ADMIN])]
+    if params.status and params.status.strip():
+        filters.append(func.lower(cast(User.status, String)) == params.status.strip().lower())
+    if params.search and params.search.strip():
+        like = f"%{params.search.strip()}%"
+        staff_user_ids = select(StaffProfile.user_id).where(
+            or_(StaffProfile.department.ilike(like), StaffProfile.assigned_region.ilike(like))
+        )
+        filters.append(
+            or_(
+                User.name.ilike(like),
+                User.phone.ilike(like),
+                User.email.ilike(like),
+                User.id.in_(staff_user_ids),
+            )
+        )
+
+    query = select(User).where(*filters).options(selectinload(User.staff_profile))
+    count_query = select(func.count()).select_from(User).where(*filters)
     total = (await db.execute(count_query)).scalar_one()
     query = query.order_by(User.created_at.desc()).offset((params.page - 1) * params.page_size).limit(params.page_size)
     rows = (await db.execute(query)).scalars().all()
@@ -163,35 +176,48 @@ async def reset_manager_password(db: AsyncSession, *, actor: User, manager_id: u
     await db.flush()
 
 
-async def list_audit_logs(db: AsyncSession, *, params: PageParams) -> tuple[list[AuditLog], int]:
-    query = select(AuditLog, User.name, User.role).outerjoin(User, User.id == AuditLog.user_id)
-    count_query = select(func.count()).select_from(AuditLog).outerjoin(User, User.id == AuditLog.user_id)
-    if params.search:
-        pattern = f"%{params.search.strip()}%"
-        search_filter = (
-            AuditLog.action.ilike(pattern)
-            | AuditLog.details.ilike(pattern)
-            | User.name.ilike(pattern)
+async def list_audit_logs(
+    db: AsyncSession, *, params: PageParams, role: UserRole | None = None
+) -> tuple[list[AuditLog], int]:
+    filters = []
+    if role is not None:
+        filters.append(AuditLog.user_id.in_(select(User.id).where(User.role == role)))
+    if params.search and params.search.strip():
+        like = f"%{params.search.strip()}%"
+        user_ids = select(User.id).where(or_(User.name.ilike(like), User.phone.ilike(like)))
+        filters.append(
+            or_(
+                AuditLog.action.ilike(like),
+                AuditLog.entity_type.ilike(like),
+                AuditLog.details.ilike(like),
+                AuditLog.user_id.in_(user_ids),
+            )
         )
-        query = query.where(search_filter)
-        count_query = count_query.where(search_filter)
 
+    query = select(AuditLog).where(*filters)
+    count_query = select(func.count()).select_from(AuditLog).where(*filters)
     total = (await db.execute(count_query)).scalar_one()
     query = (
         query.order_by(AuditLog.created_at.desc())
         .offset((params.page - 1) * params.page_size)
         .limit(params.page_size)
     )
-    rows = (await db.execute(query)).all()
-    logs: list[AuditLog] = []
-    for log, actor_name, actor_role in rows:
-        role_val = actor_role.value if hasattr(actor_role, "value") else actor_role
-        log.actor_name = actor_name
-        log.name = actor_name
-        log.actor_role = role_val
-        log.role = role_val
-        logs.append(log)
-    return logs, total
+    rows = list((await db.execute(query)).scalars().all())
+    actor_ids = {row.user_id for row in rows if row.user_id is not None}
+    if actor_ids:
+        actor_rows = (
+            await db.execute(select(User.id, User.name, User.role).where(User.id.in_(actor_ids)))
+        ).all()
+        actor_map = {uid: (uname, urole) for uid, uname, urole in actor_rows}
+        for row in rows:
+            if row.user_id in actor_map:
+                uname, urole = actor_map[row.user_id]
+                role_val = urole.value if hasattr(urole, "value") else urole
+                row.actor_name = uname
+                row.name = uname
+                row.actor_role = role_val
+                row.role = role_val
+    return rows, total
 
 
 async def get_dashboard(db: AsyncSession) -> dict:
@@ -366,7 +392,9 @@ async def get_monthly_report(db: AsyncSession, *, month: str) -> dict:
     seed_total = (
         await db.execute(
             select(func.coalesce(func.sum(SeedPurchase.total_amount), 0)).where(
-                SeedPurchase.created_at >= start, SeedPurchase.created_at < end
+                SeedPurchase.payment_status != PaymentStatus.FAILED,
+                SeedPurchase.created_at >= start,
+                SeedPurchase.created_at < end,
             )
         )
     ).scalar_one()

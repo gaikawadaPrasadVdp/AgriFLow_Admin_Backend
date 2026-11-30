@@ -263,9 +263,10 @@ async def test_booking_increments_warehouse_current_load(mock_audit, mock_notify
 
 
 # 7. Cancellation releases warehouse capacity
+@patch("app.services.notification_service.notify_roles", new_callable=AsyncMock)
 @patch("app.services.notification_service.notify_user", new_callable=AsyncMock)
 @patch("app.services.audit_service.record", new_callable=AsyncMock)
-async def test_cancellation_releases_warehouse_capacity(mock_audit, mock_notify_user):
+async def test_cancellation_releases_warehouse_capacity(mock_audit, mock_notify_user, mock_notify_roles):
     wh_id = uuid.uuid4()
     actor = _make_user(role=UserRole.MANAGER)
     wh = _make_warehouse(wh_id=wh_id, current_kg=Decimal("50000"))

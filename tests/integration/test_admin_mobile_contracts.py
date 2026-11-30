@@ -94,6 +94,58 @@ async def test_warehouse_crud_and_inventory_breakdown(client, super_admin, manag
     )
     assert del_slot.status_code == 204
 
+    # 8. Inactive warehouse remains visible to Admin/Manager and can be reactivated
+    deact_resp = await client.patch(
+        f"/api/v1/warehouses/{wh_id}",
+        headers=auth_headers(super_admin),
+        json={"is_active": False},
+    )
+    assert deact_resp.status_code == 200, deact_resp.text
+    assert deact_resp.json()["data"]["is_active"] is False
+
+    admin_list = await client.get("/api/v1/warehouses", headers=auth_headers(super_admin))
+    assert any(w["id"] == wh_id and w["is_active"] is False for w in admin_list.json()["data"])
+
+    farmer_list = await client.get("/api/v1/farmer/warehouses", headers=auth_headers(active_farmer))
+    assert all(w["id"] != wh_id for w in farmer_list.json()["data"])
+
+    react_resp = await client.patch(
+        f"/api/v1/warehouses/{wh_id}",
+        headers=auth_headers(super_admin),
+        json={"is_active": True},
+    )
+    assert react_resp.status_code == 200, react_resp.text
+    assert react_resp.json()["data"]["is_active"] is True
+
+    # 9. Empty inactive warehouse can be deleted cleanly (no 404 on inactive)
+    wh_temp = await client.post(
+        "/api/v1/warehouses",
+        headers=auth_headers(super_admin),
+        json={
+            "name": "Temp Inactive Facility",
+            "address": "Temp Address",
+            "total_capacity_kg": 300.0,
+        },
+    )
+    assert wh_temp.status_code == 201
+    temp_id = wh_temp.json()["data"]["id"]
+    assert (
+        await client.patch(
+            f"/api/v1/warehouses/{temp_id}",
+            headers=auth_headers(super_admin),
+            json={"is_active": False},
+        )
+    ).status_code == 200
+
+    del_temp = await client.delete(
+        f"/api/v1/warehouses/{temp_id}",
+        headers=auth_headers(super_admin),
+    )
+    assert del_temp.status_code == 204, del_temp.text
+
+    after_del = await client.get("/api/v1/warehouses", headers=auth_headers(super_admin))
+    assert all(w["id"] != temp_id for w in after_del.json()["data"])
+
 
 async def test_farmer_administration_by_manager_and_isolation(client, manager, super_admin, active_farmer):
     # Manager updates farmer details

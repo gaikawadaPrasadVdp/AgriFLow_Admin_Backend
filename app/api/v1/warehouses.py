@@ -7,6 +7,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.core.dependencies import require_permission
+from app.models.enums import UserRole
+from app.models.user import User
 from app.schemas.common import SuccessResponse
 from app.schemas.warehouse import (
     WarehouseCreate,
@@ -26,10 +28,12 @@ slots_router = APIRouter(prefix="/warehouse-slots", tags=["warehouses"])
 
 @router.get("", response_model=SuccessResponse[list[WarehousePublic]])
 async def list_warehouses(
-    _: Annotated[object, Depends(require_permission("warehouse.read"))],
+    actor: Annotated[User, Depends(require_permission("warehouse.read"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    warehouses = await booking_service.list_warehouses(db)
+    warehouses = await booking_service.list_warehouses(
+        db, include_inactive=(actor.role != UserRole.FARMER)
+    )
     return SuccessResponse(data=[WarehousePublic.model_validate(w) for w in warehouses])
 
 
@@ -53,7 +57,9 @@ async def get_warehouse(
     _: Annotated[object, Depends(require_permission("warehouse.manage"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    warehouse = await booking_service.get_warehouse(db, warehouse_id=warehouse_id)
+    warehouse = await booking_service.get_warehouse(
+        db, warehouse_id=warehouse_id, include_inactive=True
+    )
     return SuccessResponse(data=WarehousePublic.model_validate(warehouse))
 
 
