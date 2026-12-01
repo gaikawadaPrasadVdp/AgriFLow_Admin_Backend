@@ -2,7 +2,7 @@ import uuid
 from decimal import Decimal
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Header, Query
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -44,6 +44,10 @@ async def purchase(
     body: s.SeedPurchaseIn,
     farmer: Annotated[User, Depends(require_farmer("seed.purchase"))],
     db: Annotated[AsyncSession, Depends(get_db)],
+    idempotency_key: Annotated[
+        str | None,
+        Header(alias="Idempotency-Key", min_length=1, max_length=128),
+    ] = None,
 ):
     warehouse_id = body.warehouse_id
     if warehouse_id is None:
@@ -52,17 +56,32 @@ async def purchase(
     if body.warehouse_id is not None and (warehouse is None or not warehouse.is_active):
         raise NotFoundError("Warehouse not found")
 
-    order = await purchase_service.purchase_seeds(
-        db,
-        farmer=farmer,
-        seed_id=body.seed_id,
-        quantity_kg=body.quantity_kg,
-        warehouse_id=warehouse_id,
-        payment_method=body.payment_method,
-        upi_id=None,
-        grade=body.grade.value if hasattr(body.grade, "value") else (str(body.grade) if body.grade else None),
-        pickup_date=body.pickup_date,
-    )
+    grade = body.grade.value if hasattr(body.grade, "value") else (str(body.grade) if body.grade else None)
+    if idempotency_key is None:
+        order = await purchase_service.purchase_seeds(
+            db,
+            farmer=farmer,
+            seed_id=body.seed_id,
+            quantity_kg=body.quantity_kg,
+            warehouse_id=warehouse_id,
+            payment_method=body.payment_method,
+            upi_id=None,
+            grade=grade,
+            pickup_date=body.pickup_date,
+        )
+    else:
+        order, _ = await purchase_service.purchase_seeds_idempotent(
+            db,
+            farmer=farmer,
+            seed_id=body.seed_id,
+            quantity_kg=body.quantity_kg,
+            warehouse_id=warehouse_id,
+            payment_method=body.payment_method,
+            upi_id=None,
+            idempotency_key=idempotency_key,
+            grade=grade,
+            pickup_date=body.pickup_date,
+        )
     seed = await db.get(Seed, body.seed_id)
     receipt_wh = await db.get(Warehouse, order.warehouse_id) if order.warehouse_id else None
     return SuccessResponse(

@@ -1,11 +1,25 @@
 import uuid
 from datetime import date, time
 from decimal import Decimal
+from typing import Annotated
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from app.models.enums import BookingStatus
 from app.schemas.common import ORMBase
+
+WarehouseName = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=2, max_length=160),
+]
+WarehouseAddress = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=4),
+]
+OptionalTrimmedText = Annotated[
+    str | None,
+    StringConstraints(strip_whitespace=True),
+]
 
 
 class WarehousePublic(ORMBase):
@@ -49,7 +63,7 @@ class BookingCreate(BaseModel):
     booking_date: date
     delivery_address: str = Field(min_length=4)
     grain_type: str = Field(min_length=2, max_length=80)
-    quantity_kg: Decimal = Field(gt=0)
+    quantity_kg: Decimal = Field(gt=0, max_digits=14, decimal_places=2)
     grain_sale_id: uuid.UUID | None = None
     notes: str | None = None
 
@@ -74,27 +88,46 @@ class BookingStatusUpdate(BaseModel):
 
 
 class WarehouseCreate(BaseModel):
-    name: str = Field(min_length=2, max_length=160)
-    address: str = Field(min_length=4)
-    location: str | None = None
-    contact_number: str | None = None
-    total_capacity_kg: Decimal = Field(gt=0)
+    name: WarehouseName
+    address: WarehouseAddress
+    location: OptionalTrimmedText = None
+    contact_number: OptionalTrimmedText = None
+    total_capacity_kg: Decimal = Field(gt=0, max_digits=14, decimal_places=2)
     manager_id: uuid.UUID | None = None
 
 
 class WarehouseUpdate(BaseModel):
-    name: str | None = Field(default=None, min_length=2, max_length=160)
-    address: str | None = Field(default=None, min_length=4)
-    location: str | None = None
-    contact_number: str | None = None
-    total_capacity_kg: Decimal | None = Field(default=None, gt=0)
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    name: WarehouseName | None = None
+    address: WarehouseAddress | None = None
+    location: OptionalTrimmedText = None
+    contact_number: OptionalTrimmedText = None
+    total_capacity_kg: Decimal | None = Field(
+        default=None,
+        gt=0,
+        max_digits=14,
+        decimal_places=2,
+    )
     manager_id: uuid.UUID | None = None
     is_active: bool | None = None
 
+    @model_validator(mode="before")
+    @classmethod
+    def reject_null_for_non_nullable_fields(cls, values):
+        if isinstance(values, dict):
+            for field in ("name", "address", "total_capacity_kg", "is_active"):
+                if field in values and values[field] is None:
+                    raise ValueError(f"{field} cannot be cleared")
+        return values
+
 
 class WarehouseInventoryAdd(BaseModel):
-    grain_type: str = Field(min_length=2, max_length=80)
-    quantity_kg: Decimal = Field(gt=0)
+    grain_type: Annotated[
+        str,
+        StringConstraints(strip_whitespace=True, min_length=2, max_length=80),
+    ]
+    quantity_kg: Decimal = Field(gt=0, max_digits=14, decimal_places=2)
 
 
 class WarehouseInventoryPublic(ORMBase):
@@ -109,9 +142,14 @@ class WarehouseSlotCreate(BaseModel):
     slot_date: date
     start_time: time
     end_time: time
-    capacity_kg: Decimal = Field(gt=0)
+    capacity_kg: Decimal = Field(gt=0, max_digits=14, decimal_places=2)
 
 
 class WarehouseSlotUpdate(BaseModel):
     status: str | None = Field(default=None, pattern="^(active|cancelled)$")
-    capacity_kg: Decimal | None = Field(default=None, gt=0)
+    capacity_kg: Decimal | None = Field(
+        default=None,
+        gt=0,
+        max_digits=14,
+        decimal_places=2,
+    )

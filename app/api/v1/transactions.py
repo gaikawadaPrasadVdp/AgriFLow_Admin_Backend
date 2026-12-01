@@ -25,9 +25,8 @@ async def list_transactions(
     from_date: date | None = Query(default=None),
     to_date: date | None = Query(default=None),
 ):
-    # NOTE: this deliberately has no POST — see
-    # app.services.ledger_service module docstring. Rows are created only
-    # as a side effect of seed purchases / grain sale payments.
+    # Manual transactions are created by POST /transactions; linked
+    # transactions may also be created as a side effect of business workflows.
     txns, total = await ledger_service.list_transactions_for_actor(
         db,
         actor=actor,

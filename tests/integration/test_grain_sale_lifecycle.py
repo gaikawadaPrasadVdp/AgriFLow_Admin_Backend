@@ -3,7 +3,7 @@ from decimal import Decimal
 
 import pytest
 
-from app.core.exceptions import InvalidStateTransitionError
+from app.core.exceptions import InvalidStateTransitionError, ValidationError
 from app.models.enums import BookingStatus, GrainGrade
 from app.services import grain_sale_service, market_rate_service
 
@@ -84,6 +84,26 @@ async def test_rejected_grain_sale_cannot_be_paid(db_session, active_farmer, sup
 
     with pytest.raises(InvalidStateTransitionError):
         await grain_sale_service.pay_grain_sale(db_session, manager=super_admin, sale_id=sale.id, payment_reference=None)
+
+
+async def test_review_rejects_negative_or_unbalanced_quantities(db_session, active_farmer, super_admin):
+    sale = await grain_sale_service.create_grain_sale(
+        db_session, farmer=active_farmer, grain_type="Wheat", grade=GrainGrade.B,
+        raw_material_kg=Decimal("100"), crop_id=None,
+    )
+    await db_session.commit()
+
+    for good_quantity_kg, bad_quantity_kg in (
+        (Decimal("-1"), Decimal("101")),
+        (Decimal("90"), Decimal("9")),
+    ):
+        with pytest.raises(ValidationError):
+            await grain_sale_service.review_grain_sale(
+                db_session, manager=super_admin, sale_id=sale.id, booking_slot_id=None,
+                good_quantity_kg=good_quantity_kg, bad_quantity_kg=bad_quantity_kg,
+                rejection_reason=None, approve=True,
+            )
+        assert sale.status.value == "pending"
 
 
 async def test_procured_grain_sale_can_be_reviewed_and_rejected_without_booking_slot(db_session, active_farmer, super_admin):

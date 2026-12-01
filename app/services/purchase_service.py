@@ -10,11 +10,13 @@ migrations and MUST be preserved — removing it re-introduces the exact
 oversell race the legacy schema was built to prevent (Master Plan §1.3 /
 §9 / §39).
 """
+import hashlib
+import json
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal
 
-from sqlalchemy import String, cast, delete, func, or_, select
+from sqlalchemy import String, cast, delete, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ConflictError, InsufficientStockError, NotFoundError, ValidationError
@@ -26,7 +28,7 @@ from app.models.enums import (
     TransactionStatus,
     UserRole,
 )
-from app.models.ledger import Transaction
+from app.models.ledger import IdempotencyRecord, Transaction
 from app.models.seed import Seed, SeedPurchase, SeedWarehouse
 from app.models.user import User
 from app.models.warehouse import Warehouse
@@ -358,6 +360,94 @@ async def purchase_seeds(
     return purchase
 
 
+async def purchase_seeds_idempotent(
+    db: AsyncSession,
+    *,
+    farmer: User,
+    seed_id: uuid.UUID,
+    quantity_kg: Decimal,
+    warehouse_id: uuid.UUID | None,
+    payment_method: str | None,
+    upi_id: str | None,
+    idempotency_key: str,
+    grade: str | None = None,
+    pickup_date: date | None = None,
+) -> tuple[SeedPurchase, dict[str, object]]:
+    key = idempotency_key.strip()
+    if not key or len(key) > 128:
+        raise ValidationError("Idempotency-Key must contain 1 to 128 characters")
+
+    request_data = {
+        "operation": "seed_purchase",
+        "seed_id": str(seed_id),
+        "quantity_kg": format(quantity_kg.normalize(), "f"),
+        "warehouse_id": str(warehouse_id) if warehouse_id else None,
+        "payment_method": payment_method,
+        "upi_id": upi_id,
+        "grade": grade.strip().upper() if grade else None,
+        "pickup_date": pickup_date.isoformat() if pickup_date else None,
+    }
+    request_hash = hashlib.sha256(
+        json.dumps(request_data, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+
+    lock_key = f"{farmer.id}:seed_purchase:{key}"
+    await db.execute(
+        text("SELECT pg_advisory_xact_lock(hashtextextended(:lock_key, 0))"),
+        {"lock_key": lock_key},
+    )
+
+    record = (
+        await db.execute(
+            select(IdempotencyRecord).where(
+                IdempotencyRecord.user_id == farmer.id,
+                IdempotencyRecord.idempotency_key == key,
+            )
+        )
+    ).scalar_one_or_none()
+    if record is not None:
+        if record.operation != "seed_purchase" or record.request_hash != request_hash:
+            raise ConflictError("Idempotency-Key was already used for a different request")
+        order_id = record.response_data.get("order_id")
+        if not isinstance(order_id, str):
+            raise ConflictError("Stored idempotency response is invalid")
+        order = await db.get(SeedPurchase, uuid.UUID(order_id))
+        if order is None:
+            raise ConflictError("Stored seed purchase is no longer available")
+        return order, record.response_data
+
+    order = await purchase_seeds(
+        db,
+        farmer=farmer,
+        seed_id=seed_id,
+        quantity_kg=quantity_kg,
+        warehouse_id=warehouse_id,
+        payment_method=payment_method,
+        upi_id=upi_id,
+        grade=grade,
+        pickup_date=pickup_date,
+    )
+    order.idempotency_key = key
+    response_data: dict[str, object] = {
+        "order_id": str(order.id),
+        "invoice_number": order.invoice_number,
+        "quantity_kg": str(order.quantity_kg),
+        "total_amount": str(order.total_amount),
+    }
+    db.add(
+        IdempotencyRecord(
+            user_id=farmer.id,
+            idempotency_key=key,
+            operation="seed_purchase",
+            request_hash=request_hash,
+            response_code=201,
+            response_data=response_data,
+        )
+    )
+    await db.flush()
+    return order, response_data
+
+
 async def list_purchases_for_actor(db: AsyncSession, *, actor: User, params: PageParams) -> tuple[list[SeedPurchase], int]:
     filters = []
     if actor.role.value == "farmer":
@@ -397,6 +487,8 @@ async def update_purchase_status(
     if purchase is None:
         raise NotFoundError("Seed purchase not found")
     old_status = purchase.payment_status
+    if old_status == new_status:
+        return purchase
     if old_status != PaymentStatus.PENDING and new_status != old_status:
         raise ConflictError(f"A {old_status.value} purchase cannot be moved to {new_status.value}")
     purchase.payment_status = new_status

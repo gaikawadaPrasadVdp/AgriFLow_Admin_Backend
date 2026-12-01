@@ -8,6 +8,7 @@ from app.models.grain import CropInspection, GrainSale  # noqa: F401
 from app.models.ledger import (  # noqa: F401
     AuditLog,
     BankChangeRequest,
+    IdempotencyRecord,
     MarketRate,
     Notification,
     Transaction,
@@ -43,6 +44,7 @@ __all__ = [
     "CropInspection",
     "Transaction",
     "BankChangeRequest",
+    "IdempotencyRecord",
     "Notification",
     "AuditLog",
     "MarketRate",

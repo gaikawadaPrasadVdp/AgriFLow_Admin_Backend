@@ -13,7 +13,7 @@ from collections.abc import Iterable
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.enums import NotificationType, UserRole
+from app.models.enums import NotificationType, UserRole, UserStatus
 from app.models.ledger import Notification
 from app.models.user import User
 from app.services import event_service, push_service
@@ -77,7 +77,12 @@ async def notify_roles(
     change (ports the verified fan-out in
     agriflow-web/supabase/functions/farmer-api requestBankChange)."""
     excluded = set(exclude_user_ids or ())
-    result = await db.execute(select(User.id).where(User.role.in_(roles)))
+    result = await db.execute(
+        select(User.id).where(
+            User.role.in_(roles),
+            User.status == UserStatus.ACTIVE,
+        )
+    )
     user_ids = [row[0] for row in result.all() if row[0] not in excluded]
     if not user_ids:
         return []

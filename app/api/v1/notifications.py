@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.core.dependencies import Pagination, require_permission
 from app.schemas.admin import NotificationPublic
-from app.schemas.common import MessageResponse, PaginatedResponse
+from app.schemas.common import MessageResponse, PaginatedResponse, SuccessResponse, UnreadCountResponse
 from app.schemas.common import Pagination as PaginationSchema
 from app.services import notification_read_service
 
@@ -26,6 +26,15 @@ async def list_notifications(
         data=[NotificationPublic.model_validate(n) for n in notes],
         pagination=PaginationSchema(page=params.page, page_size=params.page_size, total=total, total_pages=total_pages),
     )
+
+
+@router.get("/unread-count", response_model=SuccessResponse[UnreadCountResponse])
+async def unread_count(
+    user: Annotated[object, Depends(require_permission("notification.read.own"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    count = await notification_read_service.unread_count(db, user_id=user.id)
+    return SuccessResponse(data=UnreadCountResponse(unread_count=count))
 
 
 @router.patch("/{notification_id}/read", response_model=MessageResponse)

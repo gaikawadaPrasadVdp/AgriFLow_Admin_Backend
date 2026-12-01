@@ -73,6 +73,7 @@ class SeedPurchase(Base, UUIDPKMixin, CreatedAtOnlyMixin):
     __table_args__ = (
         Index("ix_seed_purchases_farmer_status", "farmer_id", "payment_status"),
         Index("ix_seed_purchases_status_created", "payment_status", "created_at"),
+        Index("ix_seed_purchases_idempotency_key", "idempotency_key"),
     )
 
     farmer_id: Mapped[uuid.UUID] = mapped_column(
@@ -97,3 +98,4 @@ class SeedPurchase(Base, UUIDPKMixin, CreatedAtOnlyMixin):
     )
     invoice_number: Mapped[str | None] = mapped_column(String(60), unique=True, nullable=True)
     pickup_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    idempotency_key: Mapped[str | None] = mapped_column(String(128), nullable=True)

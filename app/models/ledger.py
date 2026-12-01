@@ -11,7 +11,19 @@ writes `transactions` directly from the frontend.
 import uuid
 from datetime import date, datetime
 
-from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Index, Numeric, String, Text, func
+from sqlalchemy import (
+    Boolean,
+    Date,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    Numeric,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+)
 from sqlalchemy import Enum as SAEnum
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -123,6 +135,23 @@ class Notification(Base, UUIDPKMixin, CreatedAtOnlyMixin):
     # Locale key for future i18n-aware notification rendering
     # (Master Plan §1.6 addendum — Sec 10). Optional, defaults to English.
     locale: Mapped[str] = mapped_column(String(8), default="en", nullable=False)
+
+
+class IdempotencyRecord(Base, UUIDPKMixin, CreatedAtOnlyMixin):
+    __tablename__ = "idempotency_records"
+    __table_args__ = (
+        UniqueConstraint("user_id", "idempotency_key", name="uq_idempotency_user_key"),
+        Index("ix_idempotency_user_key", "user_id", "idempotency_key"),
+    )
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    operation: Mapped[str] = mapped_column(String(64), nullable=False)
+    request_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    response_code: Mapped[int] = mapped_column(Integer, nullable=False, default=201, server_default="201")
+    response_data: Mapped[dict] = mapped_column(JSONB, nullable=False)
 
 
 class AuditLog(Base, UUIDPKMixin, CreatedAtOnlyMixin):

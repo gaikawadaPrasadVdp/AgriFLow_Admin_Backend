@@ -7,10 +7,9 @@ import uuid
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import select
 
-from app.core.exceptions import ConflictError, InsufficientStockError
-from app.models.ledger import IdempotencyRecord, Transaction
+from app.models.ledger import IdempotencyRecord, Notification, Transaction
 from app.models.seed import Seed, SeedPurchase, SeedWarehouse
 from app.models.warehouse import Warehouse
 from app.services import purchase_service
@@ -48,7 +47,7 @@ async def sample_seed(db_session, manager):
     return seed, wh
 
 
-async def test_normal_purchase_creates_records_and_decrements_stock(client, active_farmer, sample_seed, db_session):
+async def test_normal_purchase_creates_records_and_decrements_stock(client, active_farmer, super_admin, sample_seed, db_session):
     seed, wh = sample_seed
     key = f"idemp-{uuid.uuid4()}"
 
@@ -84,7 +83,7 @@ async def test_normal_purchase_creates_records_and_decrements_stock(client, acti
     assert rec.response_data["order_id"] == data["order_id"]
 
 
-async def test_retry_with_same_key_returns_cached_result_without_double_charge(client, active_farmer, sample_seed, db_session):
+async def test_retry_with_same_key_returns_cached_result_without_double_charge(client, active_farmer, super_admin, sample_seed, db_session):
     seed, wh = sample_seed
     key = f"idemp-{uuid.uuid4()}"
     payload = {
@@ -137,6 +136,16 @@ async def test_retry_with_same_key_returns_cached_result_without_double_charge(c
     ).scalars().all()
     assert len(txs) == 1
 
+    notifications = (
+        await db_session.execute(
+            select(Notification).where(
+                Notification.user_id == super_admin.id,
+                Notification.title == "New seed purchase order",
+                Notification.reference_id == purchases[0].id,
+            )
+        )
+    ).scalars().all()
+    assert len(notifications) == 1
 
 async def test_same_key_with_different_payload_is_rejected_with_409(client, active_farmer, sample_seed):
     seed, wh = sample_seed
