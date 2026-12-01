@@ -16,6 +16,8 @@ import hashlib
 import hmac
 import secrets
 
+import httpx
+
 from app.core.config import settings
 from app.core.exceptions import ValidationError
 from app.core.logging import get_logger
@@ -63,15 +65,97 @@ async def issue(*, phone: str, purpose: str) -> str | None:
     return code if settings.OTP_ECHO_IN_RESPONSE else None
 
 
+def _format_recipient(phone: str, *, include_plus: bool) -> str:
+    cleaned = phone.strip().replace(" ", "").replace("-", "")
+    if cleaned.startswith("+"):
+        return cleaned if include_plus else cleaned.lstrip("+")
+    if len(cleaned) == 10 and cleaned.isdigit():
+        return f"+{settings.MSG91_COUNTRY_CODE}{cleaned}" if include_plus else f"{settings.MSG91_COUNTRY_CODE}{cleaned}"
+    return cleaned
+
+
 async def deliver(*, phone: str, code: str, purpose: str) -> None:
-    """Delivery adapter. No SMS provider is configured in this project yet
-    (the legacy backend also only logged), so development logs the code
-    and production refuses to silently drop it."""
-    if settings.ENVIRONMENT == "production":
-        raise ValidationError(
-            "No SMS provider is configured — set one up before enabling OTP flows in production"
-        )
-    logger.info("otp_issued", phone=phone, purpose=purpose, code=code)
+    """Delivery adapter.
+
+    Dispatches OTP via configured SMS gateway (`msg91`, `twilio`, `webhook`).
+    When unconfigured (`SMS_PROVIDER=""`), development logs the code while
+    production fails closed instead of silently dropping OTPs.
+    """
+    provider = (settings.SMS_PROVIDER or "").strip().lower()
+    if not provider:
+        if settings.ENVIRONMENT == "production":
+            raise ValidationError(
+                "No SMS provider is configured — set SMS_PROVIDER before enabling OTP flows in production"
+            )
+        logger.info("otp_issued", phone=phone, purpose=purpose, code=code)
+        return
+
+    timeout = settings.SMS_TIMEOUT_SECONDS
+    try:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            if provider == "msg91":
+                if not settings.MSG91_AUTH_KEY or not settings.MSG91_TEMPLATE_ID:
+                    raise ValidationError("MSG91 SMS provider is missing credentials")
+                resp = await client.post(
+                    "https://control.msg91.com/api/v5/flow",
+                    headers={
+                        "authkey": settings.MSG91_AUTH_KEY,
+                        "content-type": "application/json",
+                        "accept": "application/json",
+                    },
+                    json={
+                        "template_id": settings.MSG91_TEMPLATE_ID,
+                        "sender": settings.MSG91_SENDER_ID,
+                        "short_url": "0",
+                        "recipients": [
+                            {
+                                "mobiles": _format_recipient(phone, include_plus=False),
+                                "var1": code,
+                                "otp": code,
+                                "purpose": purpose,
+                            }
+                        ],
+                    },
+                )
+            elif provider == "twilio":
+                if not (settings.TWILIO_ACCOUNT_SID and settings.TWILIO_AUTH_TOKEN and settings.TWILIO_FROM_NUMBER):
+                    raise ValidationError("Twilio SMS provider is missing credentials")
+                resp = await client.post(
+                    f"https://api.twilio.com/2010-04-01/Accounts/{settings.TWILIO_ACCOUNT_SID}/Messages.json",
+                    auth=(settings.TWILIO_ACCOUNT_SID, settings.TWILIO_AUTH_TOKEN),
+                    data={
+                        "To": _format_recipient(phone, include_plus=True),
+                        "From": settings.TWILIO_FROM_NUMBER,
+                        "Body": f"Your Sri Siva Sai Seeds verification code is {code}. Valid for 10 minutes.",
+                    },
+                )
+            elif provider == "webhook":
+                if not settings.SMS_WEBHOOK_URL:
+                    raise ValidationError("Webhook SMS provider is missing SMS_WEBHOOK_URL")
+                headers = {"Content-Type": "application/json"}
+                if settings.SMS_WEBHOOK_SECRET:
+                    headers["Authorization"] = f"Bearer {settings.SMS_WEBHOOK_SECRET}"
+                resp = await client.post(
+                    settings.SMS_WEBHOOK_URL,
+                    headers=headers,
+                    json={
+                        "phone": phone,
+                        "code": code,
+                        "purpose": purpose,
+                        "ttl_seconds": OTP_TTL_SECONDS,
+                    },
+                )
+            else:
+                raise ValidationError(f"Unsupported SMS provider '{settings.SMS_PROVIDER}'")
+
+            if resp.status_code >= 400:
+                logger.warning("otp_sms_provider_error", provider=provider, status_code=resp.status_code)
+                raise ValidationError(f"SMS provider rejected OTP delivery (HTTP {resp.status_code})")
+    except httpx.HTTPError as exc:
+        logger.warning("otp_sms_delivery_failed", provider=provider, error=str(exc))
+        raise ValidationError("Unable to deliver OTP via SMS provider") from exc
+
+    logger.info("otp_delivered", phone=phone, purpose=purpose, provider=provider)
 
 
 async def verify(*, phone: str, code: str, purpose: str, consume: bool = True) -> bool:

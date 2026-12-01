@@ -10,7 +10,7 @@ one Edge Function in the legacy system that already did identity
 derivation right (Master Plan §1.1 / §1.5).
 """
 import uuid
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 from sqlalchemy import String, cast, func, or_, select
@@ -211,7 +211,12 @@ async def list_audit_logs(
         actor_map = {uid: (uname, urole) for uid, uname, urole in actor_rows}
         for row in rows:
             if row.user_id in actor_map:
-                row.actor_name, row.actor_role = actor_map[row.user_id]
+                uname, urole = actor_map[row.user_id]
+                role_val = urole.value if hasattr(urole, "value") else urole
+                row.actor_name = uname
+                row.name = uname
+                row.actor_role = role_val
+                row.role = role_val
     return rows, total
 
 
@@ -308,6 +313,50 @@ async def get_dashboard(db: AsyncSession) -> dict:
         )
     ).one()
 
+    window_start = today - timedelta(days=6)
+    login_rows = (
+        await db.execute(
+            select(func.date(AuditLog.created_at).label("day"), func.count())
+            .where(AuditLog.action == "user.login", func.date(AuditLog.created_at) >= window_start)
+            .group_by(func.date(AuditLog.created_at))
+        )
+    ).all()
+    reg_rows = (
+        await db.execute(
+            select(func.date(User.created_at).label("day"), func.count())
+            .where(User.role == UserRole.FARMER, func.date(User.created_at) >= window_start)
+            .group_by(func.date(User.created_at))
+        )
+    ).all()
+    logins_by_day = {day: cnt for day, cnt in login_rows}
+    regs_by_day = {day: cnt for day, cnt in reg_rows}
+    activity_7d = [
+        {
+            "date": (d := window_start + timedelta(days=offset)).isoformat(),
+            "label": d.strftime("%a"),
+            "logins": int(logins_by_day.get(d, 0)),
+            "registrations": int(regs_by_day.get(d, 0)),
+        }
+        for offset in range(7)
+    ]
+
+    crop_rows = (
+        await db.execute(
+            select(
+                Crop.crop_type,
+                func.count(Crop.id),
+                func.coalesce(func.sum(Crop.acres), 0),
+            )
+            .where(Crop.deleted_at.is_(None))
+            .group_by(Crop.crop_type)
+            .order_by(func.count(Crop.id).desc())
+        )
+    ).all()
+    crop_distribution = [
+        {"crop_type": crop_type, "count": int(cnt), "total_acres": float(acres)}
+        for crop_type, cnt, acres in crop_rows
+    ]
+
     return {
         "total_farmers": row.total_farmers,
         "active_farmers": row.active_farmers,
@@ -324,6 +373,8 @@ async def get_dashboard(db: AsyncSession) -> dict:
         "pending_payments": row.pending_payments,
         "active_crops": row.active_crops,
         "visits_today": row.visits_today,
+        "activity_7d": activity_7d,
+        "crop_distribution": crop_distribution,
     }
 
 

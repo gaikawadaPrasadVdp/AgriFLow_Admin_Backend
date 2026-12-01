@@ -70,7 +70,7 @@ async def purchase(
             pickup_date=body.pickup_date,
         )
     else:
-        order, _ = await purchase_service.purchase_seeds_idempotent(
+        _, receipt = await purchase_service.purchase_seeds_idempotent(
             db,
             farmer=farmer,
             seed_id=body.seed_id,
@@ -82,6 +82,7 @@ async def purchase(
             grade=grade,
             pickup_date=body.pickup_date,
         )
+        return SuccessResponse(data=s.SeedPurchaseReceipt(**receipt), message="Order placed successfully!")
     seed = await db.get(Seed, body.seed_id)
     receipt_wh = await db.get(Warehouse, order.warehouse_id) if order.warehouse_id else None
     return SuccessResponse(

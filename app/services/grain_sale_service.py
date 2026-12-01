@@ -33,7 +33,7 @@ from app.models.ledger import Transaction
 from app.models.user import User
 from app.models.warehouse import BookingSlot
 from app.schemas.common import PageParams
-from app.services import audit_service, market_rate_service, notification_service
+from app.services import audit_service, market_rate_service, notification_service, region_scope
 
 _VALID_TRANSITIONS: dict[GrainSaleStatus, set[GrainSaleStatus]] = {
     GrainSaleStatus.PENDING: {GrainSaleStatus.RECEIVED, GrainSaleStatus.APPROVED, GrainSaleStatus.REJECTED},
@@ -106,6 +106,10 @@ async def list_grain_sales_for_actor(db: AsyncSession, *, actor: User, params: P
 
     query = select(GrainSale).where(*filters)
     count_query = select(func.count()).select_from(GrainSale).where(*filters)
+    if actor.role.value != "farmer":
+        query, count_query = await region_scope.apply_farmer_id_region_scope(
+            db, query, count_query, actor=actor, farmer_id_col=GrainSale.farmer_id
+        )
 
     total = (await db.execute(count_query)).scalar_one()
     query = query.order_by(GrainSale.created_at.desc()).offset((params.page - 1) * params.page_size).limit(params.page_size)
@@ -150,16 +154,23 @@ async def review_grain_sale(
             },
         )
 
-    if booking_slot_id is not None:
-        booking = await db.get(BookingSlot, booking_slot_id)
+    resolved_booking_id: uuid.UUID | None = booking_slot_id
+    if resolved_booking_id is not None:
+        booking = await db.get(BookingSlot, resolved_booking_id)
         if booking is None:
             raise NotFoundError("Booking slot not found")
+    else:
+        linked_booking = (
+            await db.execute(select(BookingSlot).where(BookingSlot.grain_sale_id == sale.id).limit(1))
+        ).scalar_one_or_none()
+        if linked_booking is not None:
+            resolved_booking_id = linked_booking.id
 
-        # Record the quality inspection (Master Plan §1.6 correction: this is
-        # the `crop_inspections` table — grain quality at procurement time,
-        # not a farm-visit crop-health inspection).
+    # Record the quality inspection when linked to a delivery booking slot
+    # (`crop_inspections.booking_slot_id` is NOT NULL in the database schema).
+    if resolved_booking_id is not None:
         inspection = CropInspection(
-            booking_slot_id=booking_slot_id,
+            booking_slot_id=resolved_booking_id,
             grain_sale_id=sale.id,
             inspector_id=manager.id,
             good_quantity_kg=good_quantity_kg,
@@ -277,9 +288,11 @@ async def procure_grain(
     raw_material_kg: Decimal,
     good_material_kg: Decimal,
     wastage_kg: Decimal,
+    warehouse_id: uuid.UUID | None = None,
 ) -> GrainSale:
     from app.core.exceptions import ValidationError
     from app.models.user import User as UserModel
+    from app.services import booking_service
 
     farmer = await db.get(UserModel, farmer_id)
     if farmer is None or farmer.role != UserRole.FARMER:
@@ -308,6 +321,15 @@ async def procure_grain(
     )
     db.add(sale)
     await db.flush()
+
+    if warehouse_id is not None and good_material_kg > 0:
+        await booking_service.add_inventory(
+            db,
+            actor=manager,
+            warehouse_id=warehouse_id,
+            grain_type=grain_type,
+            quantity_kg=good_material_kg,
+        )
 
     await notification_service.notify_roles(
         db,
@@ -397,6 +419,38 @@ async def inspect_booking(
     sale.total_amount = (price_per_kg * good_quantity_kg).quantize(Decimal("0.01"))
     sale.status = GrainSaleStatus.RECEIVED
     booking.status = BookingStatus.INSPECTED
+
+    # Sync warehouse inventory: release rejected bad_quantity_kg from reserved load
+    # and credit accepted good_quantity_kg into warehouse_inventory.
+    from app.models.warehouse import Warehouse, WarehouseInventory
+
+    wh = (
+        await db.execute(select(Warehouse).where(Warehouse.id == booking.warehouse_id).with_for_update())
+    ).scalar_one_or_none()
+    if wh is not None and bad_quantity_kg > 0:
+        wh.current_load_kg = max(Decimal("0"), Decimal(wh.current_load_kg or 0) - bad_quantity_kg)
+
+    if good_quantity_kg > 0:
+        inv = (
+            await db.execute(
+                select(WarehouseInventory)
+                .where(
+                    WarehouseInventory.warehouse_id == booking.warehouse_id,
+                    WarehouseInventory.grain_type == sale.grain_type,
+                )
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+        if inv is None:
+            db.add(
+                WarehouseInventory(
+                    warehouse_id=booking.warehouse_id,
+                    grain_type=sale.grain_type,
+                    quantity_kg=good_quantity_kg,
+                )
+            )
+        else:
+            inv.quantity_kg = Decimal(inv.quantity_kg or 0) + good_quantity_kg
 
     await notification_service.notify_user(
         db,

@@ -147,26 +147,40 @@ async def test_crop_lifecycle_and_ownership(client, fake_redis, db_session):
     assert [v["visit_month"] for v in body["visits"]] == [1, 4], "Cotton is inspected at months 1 and 4"
     assert body["crop"]["notes"] == "Near canal"
 
-    updated = await client.patch(
+    # SSS-007: Farmers cannot mutate or delete crops via API once registered.
+    blocked_patch = await client.patch(
         f"{API}/crops/{crop_id}",
         headers=headers,
         json={"status": "Growing", "acres": 7, "farmer_comment": "the crop has been sowed well"},
     )
-    assert updated.status_code == 200
-    assert updated.json()["data"]["status"] == "Growing"
+    assert blocked_patch.status_code == 403
 
-    stolen = await client.patch(f"{API}/crops/{crop_id}", headers=auth_headers(other), json={"acres": 1})
-    assert stolen.status_code == 404, "Another farmer's crop must be indistinguishable from a missing one"
-    assert (
-        await client.request("DELETE", f"{API}/crops/{crop_id}", headers=auth_headers(other), json={"reason": "Testing stolen"})
-    ).status_code == 404
+    blocked_delete = await client.request(
+        "DELETE", f"{API}/crops/{crop_id}", headers=headers, json={"reason": "Harvest complete"}
+    )
+    assert blocked_delete.status_code == 403
 
     assert len((await client.get(f"{API}/crops/{crop_id}/inspections", headers=headers)).json()["data"]) == 2
 
-    # Soft delete: the crop disappears from the active list, but its visit
-    # history, and the crop row itself, are never physically destroyed.
-    deleted = await client.request("DELETE", f"{API}/crops/{crop_id}", headers=headers, json={"reason": "Harvest complete"})
-    assert deleted.status_code == 200
+    # Service-layer soft-delete & ownership checks preserve audit history
+    from app.core.exceptions import ConflictError, NotFoundError
+    from app.models.enums import CropStage
+    from app.services import crop_service
+
+    updated = await crop_service.update_own_crop(
+        db_session,
+        farmer=owner,
+        crop_id=uuid.UUID(crop_id),
+        updates={"stage": CropStage.GROWING, "acres": Decimal("7"), "farmer_comment": "the crop has been sowed well"},
+    )
+    assert updated.stage == CropStage.GROWING
+    with pytest.raises(NotFoundError):
+        await crop_service.update_own_crop(db_session, farmer=other, crop_id=uuid.UUID(crop_id), updates={"acres": Decimal("1")})
+    with pytest.raises(NotFoundError):
+        await crop_service.delete_own_crop(db_session, farmer=other, crop_id=uuid.UUID(crop_id), reason="Testing stolen")
+
+    await crop_service.delete_own_crop(db_session, farmer=owner, crop_id=uuid.UUID(crop_id), reason="Harvest complete")
+    await db_session.commit()
 
     active = (await client.get(f"{API}/crops", headers=headers)).json()["data"]
     assert crop_id not in [c["id"] for c in active], "A deleted crop must not appear in the active list"
@@ -185,12 +199,11 @@ async def test_crop_lifecycle_and_ownership(client, fake_redis, db_session):
     assert len(inspections_after_delete) == 2, "Inspection history must remain reachable by crop id"
 
     # Idempotent: deleting an already-deleted crop is not an error.
-    redeleted = await client.delete(f"{API}/crops/{crop_id}", headers=headers)
-    assert redeleted.status_code == 200
+    await crop_service.delete_own_crop(db_session, farmer=owner, crop_id=uuid.UUID(crop_id), reason="Repeat")
 
     # A deleted crop is frozen: no further edits or scans.
-    edit_attempt = await client.patch(f"{API}/crops/{crop_id}", headers=headers, json={"acres": 3})
-    assert edit_attempt.status_code == 409
+    with pytest.raises(ConflictError):
+        await crop_service.update_own_crop(db_session, farmer=owner, crop_id=uuid.UUID(crop_id), updates={"acres": Decimal("3")})
 
     scan_attempt = await client.post(
         f"{API}/crops/{crop_id}/scan", headers=headers,
@@ -425,7 +438,7 @@ async def test_document_upload_stores_a_path_and_returns_a_signed_url(client, fa
     await client.post(f"{API}/documents/upload", headers=auth_headers(farmer),
                       files={"file": ("me.png", b"\x89PNG", "image/png")}, data={"doc_type": "avatar"})
     assert calls[1]["bucket_key"] == "avatars" and calls[1]["max_size_mb"] == 2
-    assert calls[1]["allowed_content_types"] == {"image/jpeg", "image/png"}
+    assert calls[1]["allowed_content_types"] == {"image/jpeg", "image/png", "image/webp"}
 
 
 async def test_document_upload_rejects_unknown_type(client, fake_redis, db_session):

@@ -10,7 +10,7 @@ from app.models.enums import BankRequestStatus, NotificationType, UserRole, User
 from app.models.ledger import BankChangeRequest
 from app.models.user import FarmerProfile, User
 from app.schemas.common import PageParams
-from app.services import audit_service, notification_service
+from app.services import audit_service, notification_service, region_scope
 
 
 async def get_own_profile(db: AsyncSession, *, user: User) -> tuple[User, FarmerProfile]:
@@ -135,9 +135,15 @@ async def load_farmer_with_profile(db: AsyncSession, *, farmer_id: uuid.UUID) ->
     return result.scalar_one_or_none()
 
 
-async def list_farmers(db: AsyncSession, *, params: PageParams) -> tuple[list[User], int]:
+async def list_farmers(
+    db: AsyncSession, *, params: PageParams, actor: User | None = None
+) -> tuple[list[User], int]:
     query = select(User).where(User.role == UserRole.FARMER).options(selectinload(User.farmer_profile))
     count_query = select(func.count()).select_from(User).where(User.role == UserRole.FARMER)
+
+    query, count_query = await region_scope.apply_farmer_id_region_scope(
+        db, query, count_query, actor=actor, farmer_id_col=User.id
+    )
 
     if params.status and params.status.strip():
         normalized_status = params.status.strip().lower()
@@ -163,6 +169,7 @@ async def set_approval(
     farmer = await load_farmer_with_profile(db, farmer_id=farmer_id)
     if farmer is None or farmer.role != UserRole.FARMER:
         raise NotFoundError("Farmer not found")
+    await region_scope.ensure_farmer_in_actor_region(db, actor=reviewer, farmer_id=farmer_id)
 
     old_status = farmer.status
     farmer.status = new_status
@@ -195,10 +202,13 @@ async def set_approval(
     return farmer
 
 
-async def get_farmer_detail(db: AsyncSession, *, farmer_id: uuid.UUID) -> tuple[User, FarmerProfile | None]:
+async def get_farmer_detail(
+    db: AsyncSession, *, farmer_id: uuid.UUID, actor: User | None = None
+) -> tuple[User, FarmerProfile | None]:
     farmer = await load_farmer_with_profile(db, farmer_id=farmer_id)
     if farmer is None or farmer.role != UserRole.FARMER:
         raise NotFoundError("Farmer not found")
+    await region_scope.ensure_farmer_in_actor_region(db, actor=actor, farmer_id=farmer_id)
     return farmer, farmer.farmer_profile
 
 
@@ -268,6 +278,7 @@ async def update_farmer_by_admin(
     farmer = await load_farmer_with_profile(db, farmer_id=farmer_id)
     if farmer is None or farmer.role != UserRole.FARMER:
         raise NotFoundError("Farmer not found")
+    await region_scope.ensure_farmer_in_actor_region(db, actor=actor, farmer_id=farmer_id)
 
     user_fields = {"name", "phone", "email"}
     profile_fields = {

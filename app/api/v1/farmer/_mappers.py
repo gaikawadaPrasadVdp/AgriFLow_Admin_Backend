@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from decimal import Decimal
+from typing import Any
 
 from app.integrations import storage
 from app.models.crop import Crop, FarmVisit

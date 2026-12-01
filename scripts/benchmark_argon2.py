@@ -2,6 +2,7 @@ import asyncio
 import os
 import sys
 import time
+
 import numpy as np
 
 # Ensure local test database
@@ -12,15 +13,15 @@ os.environ["JWT_SECRET_KEY"] = "benchmark-secret-key-12345678901234567890"
 
 sys.path.insert(0, r"c:\Users\HP\.gemini\antigravity-ide\scratch\agriflow-backend")
 
-from sqlalchemy import select
-from httpx import ASGITransport, AsyncClient
+from httpx import ASGITransport, AsyncClient  # noqa: E402
+from sqlalchemy import select  # noqa: E402
 
-from app.core.database import AsyncSessionLocal, Base, engine
-from app.core.security import hash_password, verify_password
-from app.models.enums import UserRole, UserStatus
-from app.models.user import FarmerProfile, User
-from app.services import auth_service
-import app.main as m
+import app.main as m  # noqa: E402
+from app.core.database import AsyncSessionLocal, Base, engine  # noqa: E402
+from app.core.security import hash_password, verify_password  # noqa: E402
+from app.models.enums import UserRole, UserStatus  # noqa: E402
+from app.models.user import FarmerProfile, User  # noqa: E402
+from app.services import auth_service  # noqa: E402
 
 TEST_PHONE = "9990001234"
 TEST_PASS = "BenchmarkPass123!"
@@ -69,7 +70,7 @@ async def run_benchmark(iterations=100):
     full_times = []
 
     # Warmup
-    print(f"Running 5 warmup iterations...")
+    print("Running 5 warmup iterations...")
     transport = ASGITransport(app=m.app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         for _ in range(5):

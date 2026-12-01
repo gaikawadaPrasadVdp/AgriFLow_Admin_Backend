@@ -82,6 +82,9 @@ class Settings(BaseSettings):
         "STORAGE_PROVIDER", "SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY",
         "S3_BUCKET", "S3_REGION", "S3_ENDPOINT_URL", "S3_ACCESS_KEY_ID",
         "S3_SECRET_ACCESS_KEY", "S3_PUBLIC_BASE_URL", "FIREBASE_CREDENTIALS_JSON",
+        "SMS_PROVIDER", "MSG91_AUTH_KEY", "MSG91_TEMPLATE_ID", "MSG91_SENDER_ID",
+        "TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_FROM_NUMBER",
+        "SMS_WEBHOOK_URL", "SMS_WEBHOOK_SECRET",
         mode="before"
     )
     @classmethod
@@ -99,9 +102,20 @@ class Settings(BaseSettings):
     RATE_LIMIT_UPLOAD_PER_15MIN: int = 1000
     RATE_LIMIT_ADMIN_PER_5MIN: int = 10000
 
-    # ── OTP ──────────────────────────────────────────────────────────
+    # ── OTP & SMS delivery ───────────────────────────────────────────
     OTP_ECHO_IN_RESPONSE: bool = False
     REQUIRE_REGISTRATION_OTP: bool = False
+    SMS_PROVIDER: str = ""  # "", "msg91", "twilio", "webhook"
+    SMS_TIMEOUT_SECONDS: float = 10.0
+    MSG91_AUTH_KEY: str = ""
+    MSG91_TEMPLATE_ID: str = ""
+    MSG91_SENDER_ID: str = "AGFLOW"
+    MSG91_COUNTRY_CODE: str = "91"
+    TWILIO_ACCOUNT_SID: str = ""
+    TWILIO_AUTH_TOKEN: str = ""
+    TWILIO_FROM_NUMBER: str = ""
+    SMS_WEBHOOK_URL: str = ""
+    SMS_WEBHOOK_SECRET: str = ""
 
     # ── Caching / live updates ───────────────────────────────────────
     CACHE_ENABLED: bool = True
@@ -163,6 +177,20 @@ class Settings(BaseSettings):
 
         if self.OTP_ECHO_IN_RESPONSE:
             problems.append("OTP_ECHO_IN_RESPONSE is on — this returns the OTP in the API response and must never be enabled outside local development")
+
+        sms_provider = (self.SMS_PROVIDER or "").strip().lower()
+        if sms_provider == "msg91" and (not self.MSG91_AUTH_KEY or not self.MSG91_TEMPLATE_ID):
+            problems.append("SMS_PROVIDER=msg91 but MSG91_AUTH_KEY / MSG91_TEMPLATE_ID are not both set")
+        elif sms_provider == "twilio" and not (
+            self.TWILIO_ACCOUNT_SID and self.TWILIO_AUTH_TOKEN and self.TWILIO_FROM_NUMBER
+        ):
+            problems.append("SMS_PROVIDER=twilio but TWILIO_ACCOUNT_SID / TWILIO_AUTH_TOKEN / TWILIO_FROM_NUMBER are not all set")
+        elif sms_provider == "webhook" and not self.SMS_WEBHOOK_URL:
+            problems.append("SMS_PROVIDER=webhook but SMS_WEBHOOK_URL is not set")
+        elif sms_provider and sms_provider not in {"msg91", "twilio", "webhook"}:
+            problems.append(f"Unknown SMS_PROVIDER='{self.SMS_PROVIDER}' — expected msg91, twilio, or webhook")
+        elif self.REQUIRE_REGISTRATION_OTP and not sms_provider:
+            problems.append("REQUIRE_REGISTRATION_OTP is on but SMS_PROVIDER is not configured")
 
         if self.ACCESS_TOKEN_EXPIRE_MINUTES > 60:
             problems.append(

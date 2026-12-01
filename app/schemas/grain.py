@@ -31,7 +31,9 @@ class GrainSalePublic(ORMBase):
     wastage_kg: Decimal
     good_material_kg: Decimal
     price_per_kg: Decimal | None
+    offered_price_per_kg: Decimal | None = None
     total_amount: Decimal
+    notes: str | None = None
     status: GrainSaleStatus
     created_at: datetime
 
@@ -69,6 +71,7 @@ class GrainProcureRequest(BaseModel):
     raw_material_kg: Decimal = Field(gt=0, max_digits=14, decimal_places=2)
     good_material_kg: Decimal = Field(ge=0, max_digits=14, decimal_places=2)
     wastage_kg: Decimal = Field(ge=0, max_digits=14, decimal_places=2)
+    warehouse_id: uuid.UUID | None = None
 
 
 class BookingInspectionRequest(BaseModel):

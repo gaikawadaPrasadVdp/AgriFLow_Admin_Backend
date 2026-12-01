@@ -1,8 +1,8 @@
 """Audit verification tests for targeted fixes and §4 end-to-end workflow."""
 import asyncio
-from datetime import date, time, timedelta
-from decimal import Decimal
 import uuid
+from datetime import date, timedelta
+from decimal import Decimal
 
 import pytest
 from jose import jwt
@@ -10,7 +10,6 @@ from sqlalchemy import func, select
 
 from app.core.config import settings
 from app.models.ledger import Transaction
-from app.models.warehouse import WarehouseInventory
 from tests.utils import auth_headers
 
 pytestmark = pytest.mark.asyncio
@@ -211,7 +210,7 @@ async def test_core_e2e_workflow_handoffs_and_permissions(
         },
     )
     assert create_farmer_resp.status_code == 201, create_farmer_resp.text
-    farmer_id = create_farmer_resp.json()["data"]["id"]
+    assert create_farmer_resp.json()["data"]["id"]
 
     # Farmer logs in via POST /api/v1/auth/login
     login_resp = await client.post(
@@ -587,7 +586,7 @@ async def test_events_ticket_falls_back_cleanly_when_redis_unavailable(
 async def test_farmer_and_manager_operations_notify_super_admin(
     client, db_session, active_farmer, manager, super_admin
 ):
-    from datetime import date, timedelta
+    from datetime import date
 
     from app.models.seed import Seed
 

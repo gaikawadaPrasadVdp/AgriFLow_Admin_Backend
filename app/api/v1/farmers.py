@@ -1,11 +1,12 @@
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, File, Form, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.core.dependencies import Pagination, require_permission
+from app.models.enums import DocumentType
 from app.schemas.common import PaginatedResponse, SuccessResponse
 from app.schemas.common import Pagination as PaginationSchema
 from app.schemas.farmer import (
@@ -17,10 +18,11 @@ from app.schemas.farmer import (
     FarmerApprovalRequest,
     FarmerCreateRequest,
     FarmerDashboardResponse,
+    FarmerDocumentView,
     FarmerProfilePublic,
     UpdateFarmerProfileRequest,
 )
-from app.services import farmer_service
+from app.services import document_service, farmer_service
 
 router = APIRouter(prefix="/farmers", tags=["farmers"])
 
@@ -96,10 +98,10 @@ async def review_bank_change(
 @router.get("", response_model=PaginatedResponse[FarmerAdminView])
 async def list_farmers(
     params: Pagination,
-    _: Annotated[object, Depends(require_permission("farmer.read"))],
+    actor: Annotated[object, Depends(require_permission("farmer.read"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    farmers, total = await farmer_service.list_farmers(db, params=params)
+    farmers, total = await farmer_service.list_farmers(db, params=params, actor=actor)
     total_pages = (total + params.page_size - 1) // params.page_size if total else 0
     return PaginatedResponse(
         data=[FarmerAdminView.model_validate(f) for f in farmers],
@@ -135,11 +137,55 @@ async def create_farmer(
 @router.get("/{farmer_id}", response_model=SuccessResponse[FarmerAdminView])
 async def get_farmer(
     farmer_id: uuid.UUID,
-    _: Annotated[object, Depends(require_permission("farmer.read"))],
+    actor: Annotated[object, Depends(require_permission("farmer.read"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    farmer, _profile = await farmer_service.get_farmer_detail(db, farmer_id=farmer_id)
+    farmer, _profile = await farmer_service.get_farmer_detail(db, farmer_id=farmer_id, actor=actor)
     return SuccessResponse(data=FarmerAdminView.model_validate(farmer))
+
+
+@router.get("/{farmer_id}/documents", response_model=SuccessResponse[list[FarmerDocumentView]])
+async def list_farmer_documents(
+    farmer_id: uuid.UUID,
+    actor: Annotated[object, Depends(require_permission("farmer.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    await farmer_service.get_farmer_detail(db, farmer_id=farmer_id, actor=actor)
+    docs = await document_service.list_farmer_documents(db, farmer_id=farmer_id)
+    return SuccessResponse(data=[FarmerDocumentView.model_validate(d) for d in docs])
+
+
+@router.post("/{farmer_id}/documents", response_model=SuccessResponse[FarmerDocumentView], status_code=201)
+async def upload_farmer_document(
+    farmer_id: uuid.UUID,
+    actor: Annotated[object, Depends(require_permission("farmer.create"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    file: UploadFile = File(...),
+    doc_type: DocumentType = Form(...),
+):
+    farmer, _ = await farmer_service.get_farmer_detail(db, farmer_id=farmer_id, actor=actor)
+    doc, url = await document_service.upload_document(
+        db,
+        farmer=farmer,
+        actor=actor,
+        doc_type=doc_type,
+        file_name=file.filename or "document",
+        content_type=file.content_type or "application/octet-stream",
+        data=await file.read(),
+    )
+    return SuccessResponse(
+        data=FarmerDocumentView(
+            id=doc.id,
+            farmer_id=doc.farmer_id,
+            document_type=doc.document_type,
+            object_path=doc.object_path,
+            url=url,
+            content_type=doc.content_type,
+            size_bytes=doc.size_bytes,
+            created_at=doc.created_at,
+        ),
+        message="Document uploaded",
+    )
 
 
 @router.patch("/{farmer_id}", response_model=SuccessResponse[FarmerAdminView])

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 
 import httpx
 
@@ -21,6 +22,17 @@ from app.core.redis import get_redis, is_available, mark_unavailable
 logger = get_logger(__name__)
 
 OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
+UPSTREAM_BREAKER_COOLDOWN_SECONDS = 30.0
+
+_inflight: dict[tuple[float, float], asyncio.Future] = {}
+_breaker_open_until: float = 0.0
+
+
+def reset_weather_state() -> None:
+    """Clear in-flight coalescing state and reset upstream circuit breaker."""
+    global _breaker_open_until
+    _inflight.clear()
+    _breaker_open_until = 0.0
 
 _WMO_CONDITIONS: dict[int, str] = {
     0: "Clear", 1: "Mainly clear", 2: "Partly cloudy", 3: "Overcast",
@@ -66,7 +78,22 @@ def _parse(payload: dict) -> dict:
     }
 
 
+async def _read_stale_weather(stale_key: str) -> dict | None:
+    if is_available():
+        try:
+            stale_hit = await asyncio.wait_for(get_redis().get(stale_key), timeout=0.5)
+            if stale_hit:
+                stale_data = json.loads(stale_hit)
+                stale_data["is_stale"] = True
+                return stale_data
+        except Exception as s_exc:
+            logger.warning("weather_redis_stale_get_failed", error=str(s_exc))
+    return None
+
+
 async def current_weather(latitude: float | None = None, longitude: float | None = None) -> dict | None:
+    global _breaker_open_until
+
     if not settings.WEATHER_ENABLED:
         logger.info("weather_disabled_by_config")
         return None
@@ -84,40 +111,57 @@ async def current_weather(latitude: float | None = None, longitude: float | None
             logger.warning("weather_redis_get_failed", error=str(exc))
             mark_unavailable()
 
+    if time.monotonic() < _breaker_open_until:
+        return await _read_stale_weather(stale_key)
+
+    coord = (lat, lon)
+    existing_fut = _inflight.get(coord)
+    if existing_fut is not None:
+        shared = await asyncio.shield(existing_fut)
+        return dict(shared) if shared is not None else None
+
+    loop = asyncio.get_running_loop()
+    fut: asyncio.Future = loop.create_future()
+    _inflight[coord] = fut
+    weather: dict | None = None
+
     try:
-        async with httpx.AsyncClient(timeout=5.0, headers={"User-Agent": "AgriFlow-Backend/1.0"}) as client:
-            resp = await client.get(
-                OPEN_METEO_URL,
-                params={
-                    "latitude": lat,
-                    "longitude": lon,
-                    "current": "temperature_2m,apparent_temperature,relative_humidity_2m,"
-                    "wind_speed_10m,weather_code,precipitation",
-                    "wind_speed_unit": "kmh",
-                    "timezone": "auto",
-                },
-            )
-            resp.raise_for_status()
-            weather = _parse(resp.json())
-    except Exception as exc:
-        logger.warning("weather_fetch_failed", error=str(exc))
+        try:
+            async with httpx.AsyncClient(timeout=5.0, headers={"User-Agent": "AgriFlow-Backend/1.0"}) as client:
+                resp = await client.get(
+                    OPEN_METEO_URL,
+                    params={
+                        "latitude": lat,
+                        "longitude": lon,
+                        "current": "temperature_2m,apparent_temperature,relative_humidity_2m,"
+                        "wind_speed_10m,weather_code,precipitation",
+                        "wind_speed_unit": "kmh",
+                        "timezone": "auto",
+                    },
+                )
+                resp.raise_for_status()
+                weather = _parse(resp.json())
+        except Exception as exc:
+            logger.warning("weather_fetch_failed", error=str(exc))
+            _breaker_open_until = time.monotonic() + UPSTREAM_BREAKER_COOLDOWN_SECONDS
+            stale = await _read_stale_weather(stale_key)
+            if not fut.done():
+                fut.set_result(stale)
+            return stale
+
         if is_available():
             try:
-                stale_hit = await asyncio.wait_for(get_redis().get(stale_key), timeout=0.5)
-                if stale_hit:
-                    stale_data = json.loads(stale_hit)
-                    stale_data["is_stale"] = True
-                    return stale_data
-            except Exception as s_exc:
-                logger.warning("weather_redis_stale_get_failed", error=str(s_exc))
-        return None
+                r = get_redis()
+                await asyncio.wait_for(r.set(cache_key, json.dumps(weather), ex=settings.WEATHER_CACHE_SECONDS), timeout=0.5)
+                await asyncio.wait_for(r.set(stale_key, json.dumps(weather), ex=86400), timeout=0.5)  # 24 hour stale fallback
+            except Exception as exc:
+                logger.warning("weather_redis_set_failed", error=str(exc))
+                mark_unavailable()
 
-    if is_available():
-        try:
-            r = get_redis()
-            await asyncio.wait_for(r.set(cache_key, json.dumps(weather), ex=settings.WEATHER_CACHE_SECONDS), timeout=0.5)
-            await asyncio.wait_for(r.set(stale_key, json.dumps(weather), ex=86400), timeout=0.5)  # 24 hour stale fallback
-        except Exception as exc:
-            logger.warning("weather_redis_set_failed", error=str(exc))
-            mark_unavailable()
-    return weather
+        if not fut.done():
+            fut.set_result(weather)
+        return weather
+    finally:
+        _inflight.pop(coord, None)
+        if not fut.done():
+            fut.set_result(None)

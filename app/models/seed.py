@@ -97,5 +97,6 @@ class SeedPurchase(Base, UUIDPKMixin, CreatedAtOnlyMixin):
         nullable=False,
     )
     invoice_number: Mapped[str | None] = mapped_column(String(60), unique=True, nullable=True)
+    idempotency_key: Mapped[str | None] = mapped_column(String(128), nullable=True)
     pickup_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     idempotency_key: Mapped[str | None] = mapped_column(String(128), nullable=True)

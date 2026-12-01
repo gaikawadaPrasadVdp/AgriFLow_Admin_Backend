@@ -16,7 +16,7 @@ import uuid
 from datetime import date, datetime, timezone
 from decimal import Decimal
 
-from sqlalchemy import String, cast, delete, func, or_, select, text
+from sqlalchemy import String, bindparam, cast, delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ConflictError, InsufficientStockError, NotFoundError, ValidationError
@@ -360,6 +360,54 @@ async def purchase_seeds(
     return purchase
 
 
+def _build_purchase_request_hash(
+    *,
+    seed_id: uuid.UUID,
+    quantity_kg: Decimal,
+    warehouse_id: uuid.UUID | None,
+    payment_method: str | None,
+    upi_id: str | None,
+    grade: str | None,
+    pickup_date,
+) -> str:
+    payload = {
+        "seed_id": str(seed_id),
+        "quantity_kg": str(Decimal(str(quantity_kg)).normalize()),
+        "warehouse_id": str(warehouse_id) if warehouse_id else None,
+        "payment_method": payment_method,
+        "upi_id": upi_id,
+        "grade": grade,
+        "pickup_date": pickup_date.isoformat() if hasattr(pickup_date, "isoformat") else pickup_date,
+    }
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _build_purchase_receipt(purchase: SeedPurchase, seed_name: str, warehouse_name: str | None) -> dict:
+    from app.services import farmer_app_service
+
+    return {
+        "order_id": str(purchase.id),
+        "invoice_number": purchase.invoice_number,
+        "seed_name": seed_name,
+        "quantity_kg": float(purchase.quantity_kg),
+        "grade": purchase.grade,
+        "warehouse_id": str(purchase.warehouse_id) if purchase.warehouse_id else None,
+        "warehouse_name": warehouse_name,
+        "pickup_date": purchase.pickup_date.isoformat() if purchase.pickup_date else None,
+        "price_per_kg": float(purchase.price_per_kg),
+        "total_amount": float(purchase.total_amount),
+        "payment_status": (
+            purchase.payment_status.value
+            if hasattr(purchase.payment_status, "value")
+            else str(purchase.payment_status)
+        ),
+        "payment_status_label": farmer_app_service.payment_status_label(
+            purchase.payment_status, purchase.payment_method
+        ),
+    }
+
+
 async def purchase_seeds_idempotent(
     db: AsyncSession,
     *,
@@ -373,28 +421,27 @@ async def purchase_seeds_idempotent(
     grade: str | None = None,
     pickup_date: date | None = None,
 ) -> tuple[SeedPurchase, dict[str, object]]:
+    """Serialize duplicate client retries cleanly using a per-(user, key)
+    PostgreSQL advisory transaction lock plus persistent IdempotencyRecord."""
     key = idempotency_key.strip()
     if not key or len(key) > 128:
         raise ValidationError("Idempotency-Key must contain 1 to 128 characters")
 
-    request_data = {
-        "operation": "seed_purchase",
-        "seed_id": str(seed_id),
-        "quantity_kg": format(quantity_kg.normalize(), "f"),
-        "warehouse_id": str(warehouse_id) if warehouse_id else None,
-        "payment_method": payment_method,
-        "upi_id": upi_id,
-        "grade": grade.strip().upper() if grade else None,
-        "pickup_date": pickup_date.isoformat() if pickup_date else None,
-    }
-    request_hash = hashlib.sha256(
-        json.dumps(request_data, sort_keys=True, separators=(",", ":")).encode()
-    ).hexdigest()
+    lock_key = int.from_bytes(
+        hashlib.sha256(f"idemp:seed_purchase:{farmer.id}:{key}".encode()).digest()[:8],
+        "big",
+        signed=True,
+    )
+    await db.execute(select(func.pg_advisory_xact_lock(bindparam("lk", lock_key))))
 
-    lock_key = f"{farmer.id}:seed_purchase:{key}"
-    await db.execute(
-        text("SELECT pg_advisory_xact_lock(hashtextextended(:lock_key, 0))"),
-        {"lock_key": lock_key},
+    request_hash = _build_purchase_request_hash(
+        seed_id=seed_id,
+        quantity_kg=quantity_kg,
+        warehouse_id=warehouse_id,
+        payment_method=payment_method,
+        upi_id=upi_id,
+        grade=grade,
+        pickup_date=pickup_date,
     )
 
     record = (
@@ -405,6 +452,7 @@ async def purchase_seeds_idempotent(
             )
         )
     ).scalar_one_or_none()
+
     if record is not None:
         if record.operation != "seed_purchase" or record.request_hash != request_hash:
             raise ConflictError("Idempotency-Key was already used for a different request")
@@ -428,12 +476,15 @@ async def purchase_seeds_idempotent(
         pickup_date=pickup_date,
     )
     order.idempotency_key = key
-    response_data: dict[str, object] = {
-        "order_id": str(order.id),
-        "invoice_number": order.invoice_number,
-        "quantity_kg": str(order.quantity_kg),
-        "total_amount": str(order.total_amount),
-    }
+
+    seed = await db.get(Seed, order.seed_id)
+    receipt_wh = await db.get(Warehouse, order.warehouse_id) if order.warehouse_id else None
+    response_data = _build_purchase_receipt(
+        order,
+        seed.name if seed else "",
+        receipt_wh.name if receipt_wh else None,
+    )
+
     db.add(
         IdempotencyRecord(
             user_id=farmer.id,

@@ -1,6 +1,7 @@
 """Unit tests for weather service concurrency deduplication and circuit breaker."""
 import asyncio
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
+
 import pytest
 
 from app.services import weather_service

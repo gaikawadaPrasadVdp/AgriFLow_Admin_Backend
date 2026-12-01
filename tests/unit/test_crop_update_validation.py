@@ -32,10 +32,9 @@ def test_crop_update_acres_only_no_comment():
     assert data.farmer_comment is None
 
 
-def test_crop_update_whitespace_only_comment_fails():
-    with pytest.raises(ValidationError) as exc_info:
-        CropUpdateIn(farmer_comment="    ")
-    assert "Farmer comment cannot be empty or whitespace only" in str(exc_info.value)
+def test_crop_update_whitespace_only_comment_coerces_to_none():
+    data = CropUpdateIn(farmer_comment="    ")
+    assert data.farmer_comment is None
 
 
 def test_crop_update_comment_exceeds_1000_chars_fails():

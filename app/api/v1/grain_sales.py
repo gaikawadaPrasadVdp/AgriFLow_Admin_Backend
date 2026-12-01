@@ -91,6 +91,7 @@ async def procure_grain(
         db, manager=manager, farmer_id=body.farmer_id, grain_type=body.grain_type,
         grade=body.grade, raw_material_kg=body.raw_material_kg,
         good_material_kg=body.good_material_kg, wastage_kg=body.wastage_kg,
+        warehouse_id=body.warehouse_id,
     )
     return SuccessResponse(data=GrainSalePublic.model_validate(sale))
 

@@ -10,21 +10,19 @@ os.environ["JWT_SECRET_KEY"] = "farmer-flow-secret-key-1234567890123"
 sys.path.insert(0, r"c:\Users\HP\.gemini\antigravity-ide\scratch\agriflow-backend")
 
 import fakeredis.aioredis
-from app.core import redis as redis_module
+from httpx import ASGITransport, AsyncClient  # noqa: E402
+
+import app.main as m  # noqa: E402
+from app.core import redis as redis_module  # noqa: E402
+from app.core.database import AsyncSessionLocal, Base, engine  # noqa: E402
+from app.core.security import hash_password  # noqa: E402
+from app.models.enums import UserRole, UserStatus  # noqa: E402
+from app.models.user import FarmerProfile, User  # noqa: E402
 
 fake_redis_client = fakeredis.aioredis.FakeRedis(decode_responses=True)
 redis_module._client = fake_redis_client
 redis_module.get_redis = lambda: fake_redis_client
 redis_module.mark_available()
-
-from httpx import ASGITransport, AsyncClient
-from sqlalchemy import select
-
-from app.core.database import AsyncSessionLocal, Base, engine
-from app.core.security import hash_password
-from app.models.enums import UserRole, UserStatus
-from app.models.user import FarmerProfile, User
-import app.main as m
 
 TEST_PHONE = "9876543299"
 TEST_PASS = "FarmerFlowPass123!"
@@ -59,7 +57,7 @@ async def run_flow():
         assert login_res.status_code == 200, f"Login failed: {login_res.text}"
         data = login_res.json()["data"]
         token = data["access_token"]
-        refresh_token = data["refresh_token"]
+        _refresh_token = data["refresh_token"]
         print("1. [PASS] Farmer Login -> Token generated")
 
         headers = {"Authorization": f"Bearer {token}"}

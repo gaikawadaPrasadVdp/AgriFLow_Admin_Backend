@@ -4,7 +4,7 @@ from decimal import Decimal
 
 from pydantic import BaseModel, EmailStr, Field, field_validator
 
-from app.models.enums import BankRequestStatus, BankStatus, UserStatus
+from app.models.enums import BankRequestStatus, BankStatus, DocumentType, UserStatus
 from app.schemas.admin import TransactionPublic
 from app.schemas.common import ORMBase
 from app.schemas.crop import CropPublic, FarmVisitPublic
@@ -76,6 +76,17 @@ class FarmerAdminView(ORMBase):
     status: UserStatus
     created_at: datetime
     farmer_profile: FarmerProfilePublic | None
+
+
+class FarmerDocumentView(BaseModel):
+    id: uuid.UUID
+    farmer_id: uuid.UUID
+    document_type: DocumentType
+    object_path: str
+    url: str | None
+    content_type: str
+    size_bytes: int
+    created_at: datetime
 
 
 class FarmerCreateRequest(BaseModel):

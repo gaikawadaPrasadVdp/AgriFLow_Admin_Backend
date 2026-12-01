@@ -35,7 +35,7 @@ from app.models.enums import BookingStatus, NotificationType, UserRole
 from app.models.user import User
 from app.models.warehouse import BookingSlot, Warehouse, WarehouseInventory, WarehouseSlot
 from app.schemas.common import PageParams
-from app.services import audit_service, notification_service
+from app.services import audit_service, notification_service, region_scope
 
 KG_PER_QUINTAL = Decimal("100")
 
@@ -260,6 +260,10 @@ async def list_bookings_for_actor(
 
     query = select(BookingSlot).where(*filters).options(selectinload(BookingSlot.warehouse_slot))
     count_query = select(func.count()).select_from(BookingSlot).where(*filters)
+    if actor.role.value != "farmer":
+        query, count_query = await region_scope.apply_farmer_id_region_scope(
+            db, query, count_query, actor=actor, farmer_id_col=BookingSlot.farmer_id
+        )
 
     total = (await db.execute(count_query)).scalar_one()
     query = (

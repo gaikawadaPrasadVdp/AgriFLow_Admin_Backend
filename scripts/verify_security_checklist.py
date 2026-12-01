@@ -4,11 +4,19 @@ import sys
 
 os.environ["DATABASE_URL"] = "postgresql+asyncpg://postgres:password@localhost:5432/agriflow_test"
 os.environ["DATABASE_URL_SYNC"] = "postgresql+psycopg2://postgres:password@localhost:5432/agriflow_test"
-import sys
 sys.path.insert(0, r"c:\Users\HP\.gemini\antigravity-ide\scratch\agriflow-backend")
 
-import fakeredis.aioredis
-from app.core import redis as redis_module
+import bcrypt  # noqa: E402
+import fakeredis.aioredis  # noqa: E402
+from httpx import ASGITransport, AsyncClient  # noqa: E402
+from sqlalchemy import select  # noqa: E402
+
+import app.main as m  # noqa: E402
+from app.core import redis as redis_module  # noqa: E402
+from app.core.database import AsyncSessionLocal, Base, engine  # noqa: E402
+from app.core.security import hash_password  # noqa: E402
+from app.models.enums import UserRole, UserStatus  # noqa: E402
+from app.models.user import FarmerProfile, User  # noqa: E402
 
 fake_redis_client = fakeredis.aioredis.FakeRedis(decode_responses=True)
 redis_module._client = fake_redis_client
@@ -18,16 +26,6 @@ redis_module.mark_available()
 for name, module in list(sys.modules.items()):
     if name.startswith("app.") and getattr(module, "get_redis", None) is not None:
         setattr(module, "get_redis", lambda: fake_redis_client)
-
-import bcrypt
-from httpx import ASGITransport, AsyncClient
-from sqlalchemy import select
-
-from app.core.database import AsyncSessionLocal, Base, engine
-from app.core.security import hash_password, verify_password, verify_password_async
-from app.models.enums import UserRole, UserStatus
-from app.models.user import FarmerProfile, User
-import app.main as m
 
 async def run_security_checks():
     checklist = []

@@ -5,7 +5,9 @@ Targets EXACT row by primary key: b63cf216-c449-4688-aece-cc4ec9c89176
 Verifies current name is 'light' before applying correction.
 """
 import asyncio
+
 from sqlalchemy import select
+
 from app.core.database import AsyncSessionLocal
 from app.models.seed import Seed
 
