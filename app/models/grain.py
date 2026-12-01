@@ -44,7 +44,13 @@ class GrainSale(Base, UUIDPKMixin, TimestampMixin):
     total_amount: Mapped[float] = mapped_column(Numeric(14, 2), default=0, nullable=False)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[GrainSaleStatus] = mapped_column(
-        SAEnum(GrainSaleStatus, name="grain_sale_status", native_enum=False, values_callable=lambda e: [i.value for i in e]),
+        SAEnum(
+            GrainSaleStatus,
+            name="grain_sale_status",
+            native_enum=False,
+            length=20,
+            values_callable=lambda e: [i.value for i in e],
+        ),
         default=GrainSaleStatus.PENDING,
         nullable=False,
     )

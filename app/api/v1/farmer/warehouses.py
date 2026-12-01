@@ -34,7 +34,7 @@ async def get_warehouse(
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
     warehouse = await db.get(Warehouse, warehouse_id)
-    if warehouse is None:
+    if warehouse is None or not warehouse.is_active:
         raise NotFoundError("Warehouse not found")
     return SuccessResponse(data=warehouse_out(warehouse))
 

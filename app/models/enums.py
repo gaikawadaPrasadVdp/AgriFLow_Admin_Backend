@@ -63,6 +63,7 @@ class GrainSaleStatus(str, enum.Enum):
     APPROVED = "approved"
     REJECTED = "rejected"
     PAID = "paid"
+    CANCELLED = "cancelled"
 
 
 class BookingStatus(str, enum.Enum):

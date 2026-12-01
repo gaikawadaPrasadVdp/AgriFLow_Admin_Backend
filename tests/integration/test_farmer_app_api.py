@@ -502,3 +502,107 @@ async def test_completed_inspection_sets_crop_health(client, fake_redis, db_sess
     d = (await client.get(f"{API}/dashboard", headers=auth_headers(farmer))).json()["data"]
     assert d["crops"][0]["health_status"] == "Healthy"
     assert (await client.get(f"{API}/notifications/unread-count", headers=auth_headers(farmer))).json()["data"]["unread_count"] == 1
+
+
+async def test_farmer_inactive_guards_offers_bank_history_and_docs(client, fake_redis, db_session, super_admin, monkeypatch):
+    from sqlalchemy import select as sa_select
+
+    from app.core.security import hash_password
+    from app.models.enums import GrainSaleStatus, UserRole, UserStatus
+    from app.models.grain import GrainSale
+    from app.models.ledger import Notification
+    from app.models.user import FarmerProfile, StaffProfile, User
+
+    farmer = await _farmer(db_session)
+    other = await _farmer(db_session)
+    mgr = User(
+        name="Region Mgr",
+        phone=f"91{uuid.uuid4().hex[:8]}",
+        password_hash=hash_password("x"),
+        role=UserRole.MANAGER,
+        status=UserStatus.ACTIVE,
+    )
+    db_session.add(mgr)
+    await db_session.flush()
+    db_session.add(StaffProfile(user_id=mgr.id, assigned_region="Kurnool"))
+
+    p_farmer = (await db_session.execute(sa_select(FarmerProfile).where(FarmerProfile.user_id == farmer.id))).scalar_one()
+    p_farmer.district = "Kurnool"
+    p_other = (await db_session.execute(sa_select(FarmerProfile).where(FarmerProfile.user_id == other.id))).scalar_one()
+    p_other.district = "Guntur"
+
+    inactive_seed = Seed(name="Retired Seed", crop_type="Rice", price_per_kg=Decimal("50"), stock_kg=Decimal("10"), is_active=False)
+    inactive_wh = Warehouse(name="Closed WH", address="Old Rd", total_capacity_kg=Decimal("1000"), is_active=False)
+    db_session.add_all([inactive_seed, inactive_wh])
+    await db_session.commit()
+
+    # Inactive seed/warehouse detail routes return 404 to farmers
+    assert (await client.get(f"{API}/seeds/{inactive_seed.id}", headers=auth_headers(farmer))).status_code == 404
+    assert (await client.get(f"/api/v1/seeds/{inactive_seed.id}", headers=auth_headers(farmer))).status_code == 404
+    assert (await client.get(f"{API}/warehouses/{inactive_wh.id}", headers=auth_headers(farmer))).status_code == 404
+
+    # /crops/active blocks farmers (403) and scopes managers to their region
+    crop_kurnool = Crop(farmer_id=farmer.id, crop_type="Rice", acres=Decimal("2"), sowing_date=date.today())
+    crop_guntur = Crop(farmer_id=other.id, crop_type="Cotton", acres=Decimal("2"), sowing_date=date.today())
+    db_session.add_all([crop_kurnool, crop_guntur])
+    await db_session.commit()
+    assert (await client.get("/api/v1/crops/active", headers=auth_headers(farmer))).status_code == 403
+    mgr_active = (await client.get("/api/v1/crops/active", headers=auth_headers(mgr))).json()["data"]
+    mgr_crop_ids = {c["id"] for c in mgr_active}
+    assert str(crop_kurnool.id) in mgr_crop_ids
+    assert str(crop_guntur.id) not in mgr_crop_ids
+
+    # Bank request notifies super_admin only and appears in masked farmer bank-requests history
+    bank_resp = await client.post(
+        f"{API}/profile/bank-request",
+        headers=auth_headers(farmer),
+        json={"bank_name": "Union Bank", "account_number": "998877665544", "ifsc_code": "UBIN0123456"},
+    )
+    assert bank_resp.status_code == 201
+    mgr_notes = (
+        await db_session.execute(sa_select(Notification).where(Notification.user_id == mgr.id))
+    ).scalars().all()
+    assert not any(n.reference_type == "bank_change_request" for n in mgr_notes)
+    bank_list = (await client.get(f"{API}/profile/bank-requests", headers=auth_headers(farmer))).json()["data"]
+    assert len(bank_list) == 1
+    assert bank_list[0]["masked_account_number"].endswith("5544") and bank_list[0]["masked_account_number"].startswith("*")
+
+    # Grain offer detail & cancel
+    offer_resp = await client.post(
+        f"{API}/grain-sales/offers",
+        headers=auth_headers(farmer),
+        json={"crop_type": "Rice", "grade": "A", "quantity_kg": 250, "price_per_kg": 32},
+    )
+    assert offer_resp.status_code == 201
+    offer_id = offer_resp.json()["data"]["id"]
+    assert (await client.get(f"{API}/grain-sales/offers/{offer_id}", headers=auth_headers(farmer))).status_code == 200
+    assert (await client.get(f"{API}/grain-sales/offers/{offer_id}", headers=auth_headers(other))).status_code == 404
+
+    del_resp = await client.delete(f"{API}/grain-sales/offers/{offer_id}", headers=auth_headers(farmer))
+    assert del_resp.status_code == 200
+    refreshed_offer = (await client.get(f"{API}/grain-sales/offers/{offer_id}", headers=auth_headers(farmer))).json()["data"]
+    assert refreshed_offer["status"] == "cancelled"
+
+    approved_sale = GrainSale(
+        farmer_id=farmer.id, grain_type="Rice", grade="A", raw_material_kg=Decimal("100"), status=GrainSaleStatus.APPROVED
+    )
+    db_session.add(approved_sale)
+    await db_session.commit()
+    assert (await client.delete(f"{API}/grain-sales/offers/{approved_sale.id}", headers=auth_headers(farmer))).status_code == 422
+
+    # KYC document listing endpoint
+    async def fake_upload(**kwargs):
+        return {"object_path": f"farmer-documents/{kwargs['object_name']}.pdf", "size_bytes": len(kwargs["data"])}
+
+    monkeypatch.setattr(storage, "upload_bytes", fake_upload)
+    monkeypatch.setattr(storage, "read_url", lambda path: f"https://signed.example/{path}" if path else None)
+    monkeypatch.setattr(storage, "presigned_download_url", lambda path: f"https://signed.example/{path}" if path else None)
+    await client.post(
+        f"{API}/documents/upload",
+        headers=auth_headers(farmer),
+        files={"file": ("passbook.pdf", b"%PDF-1.4", "application/pdf")},
+        data={"doc_type": "passbook"},
+    )
+    docs_resp = await client.get(f"{API}/documents", headers=auth_headers(farmer))
+    assert docs_resp.status_code == 200
+    assert len(docs_resp.json()["data"]) == 1 and docs_resp.json()["data"][0]["document_type"] == "passbook"

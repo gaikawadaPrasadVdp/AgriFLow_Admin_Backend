@@ -63,11 +63,11 @@ async def list_seeds(
 @router.get("/{seed_id}", response_model=SuccessResponse[SeedPublic])
 async def get_seed(
     seed_id: uuid.UUID,
-    _: Annotated[object, Depends(require_permission("seed.read"))],
+    actor: Annotated[object, Depends(require_permission("seed.read"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
     seed = await db.get(Seed, seed_id)
-    if seed is None:
+    if seed is None or (actor.role == UserRole.FARMER and not seed.is_active):
         raise NotFoundError("Seed not found")
     warehouses = await purchase_service.list_seed_warehouses(db, seed.id)
     return SuccessResponse(data=_to_seed_public(seed, warehouses))

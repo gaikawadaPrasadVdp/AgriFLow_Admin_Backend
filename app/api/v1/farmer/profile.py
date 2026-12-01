@@ -2,17 +2,17 @@ import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends
-from sqlalchemy import select
+from sqlalchemy import String, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.v1.farmer._mappers import profile_out
+from app.api.v1.farmer._mappers import paginated, profile_out
 from app.core.database import get_db
-from app.core.dependencies import require_farmer
+from app.core.dependencies import Pagination, require_farmer
 from app.core.exceptions import ConflictError, NotFoundError
 from app.models.ledger import BankChangeRequest
 from app.models.user import FarmerProfile, User
 from app.schemas import farmer_app as s
-from app.schemas.common import SuccessResponse
+from app.schemas.common import PaginatedResponse, SuccessResponse
 from app.services import audit_service, farmer_service
 
 router = APIRouter(prefix="/profile", tags=["farmer · profile"])
@@ -89,3 +89,38 @@ async def request_bank_change(
         data=s.BankChangeOut(request_id=req.id, status=req.status.value),
         message="Bank change request submitted for review",
     )
+
+
+@router.get("/bank-requests", response_model=PaginatedResponse[s.PendingBankRequestOut])
+async def list_bank_requests(
+    params: Pagination,
+    farmer: Annotated[User, Depends(require_farmer("profile.read.own"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    base = select(BankChangeRequest).where(BankChangeRequest.farmer_id == farmer.id)
+    if params.status and params.status.strip():
+        base = base.where(func.lower(cast(BankChangeRequest.status, String)) == params.status.strip().lower())
+    total = (
+        await db.execute(select(func.count()).select_from(base.with_only_columns(BankChangeRequest.id).subquery()))
+    ).scalar_one()
+    rows = (
+        await db.execute(
+            base.order_by(BankChangeRequest.requested_at.desc())
+            .offset((params.page - 1) * params.page_size)
+            .limit(params.page_size)
+        )
+    ).scalars().all()
+    items = [
+        s.PendingBankRequestOut(
+            request_id=r.id,
+            bank_name=r.bank_name,
+            masked_account_number=s.mask_account(r.account_number),
+            ifsc_code=r.ifsc_code,
+            upi_id=r.upi_id,
+            status=r.status.value if hasattr(r.status, "value") else str(r.status),
+            requested_at=r.requested_at,
+            admin_notes=r.admin_notes,
+        )
+        for r in rows
+    ]
+    return paginated(items, total, params)

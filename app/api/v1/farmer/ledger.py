@@ -11,6 +11,7 @@ from app.models.enums import DocumentType
 from app.models.user import User
 from app.schemas import farmer_app as s
 from app.schemas.common import PaginatedResponse, SuccessResponse
+from app.schemas.farmer import FarmerDocumentView
 from app.services import document_service, ledger_service
 
 router = APIRouter(tags=["farmer · ledger & documents"])
@@ -55,3 +56,12 @@ async def upload_document(
         ),
         message="Document uploaded",
     )
+
+
+@router.get("/documents", response_model=SuccessResponse[list[FarmerDocumentView]])
+async def list_documents(
+    farmer: Annotated[User, Depends(require_farmer("profile.read.own"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    docs = await document_service.list_farmer_documents(db, farmer_id=farmer.id)
+    return SuccessResponse(data=[FarmerDocumentView.model_validate(d) for d in docs])

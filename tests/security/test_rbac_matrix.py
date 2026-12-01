@@ -142,7 +142,7 @@ ENDPOINTS: list[tuple[str, str, set[str], dict | None]] = [
     ),
     ("PATCH", f"/api/v1/farmers/{_ID}/approval", {MANAGER, SUPER_ADMIN}, {"status": "active"}),
     ("PATCH", f"/api/v1/farmers/{_ID}", {MANAGER, SUPER_ADMIN}, {"name": "Updated Farmer"}),
-    ("GET", "/api/v1/crops/active", {FARMER, MANAGER, SUPER_ADMIN}, None),
+    ("GET", "/api/v1/crops/active", {MANAGER, SUPER_ADMIN}, None),
     (
         "POST",
         "/api/v1/farm-visits",
@@ -292,6 +292,7 @@ ENDPOINTS: list[tuple[str, str, set[str], dict | None]] = [
         {FARMER},
         {"bank_name": "State Bank", "account_number": "10293847561", "ifsc_code": "SBIN0001234"},
     ),
+    ("GET", "/api/v1/farmer/profile/bank-requests", {FARMER}, None),
     ("GET", "/api/v1/farmer/dashboard", {FARMER}, None),
     ("GET", "/api/v1/farmer/market-rates", {FARMER}, None),
     ("GET", "/api/v1/farmer/seeds", {FARMER}, None),
@@ -336,6 +337,8 @@ ENDPOINTS: list[tuple[str, str, set[str], dict | None]] = [
         {FARMER},
         {"crop_type": "Cotton", "grade": "A", "quantity_kg": "100"},
     ),
+    ("GET", f"/api/v1/farmer/grain-sales/offers/{_ID}", {FARMER}, None),
+    ("DELETE", f"/api/v1/farmer/grain-sales/offers/{_ID}", {FARMER}, None),
     ("GET", "/api/v1/farmer/notifications", {FARMER}, None),
     ("GET", "/api/v1/farmer/notifications/unread-count", {FARMER}, None),
     ("PATCH", f"/api/v1/farmer/notifications/{_ID}/read", {FARMER}, None),
@@ -351,6 +354,7 @@ ENDPOINTS: list[tuple[str, str, set[str], dict | None]] = [
     ("POST", "/api/v1/farmer/notifications/test-fcm", {FARMER}, None),
     ("GET", "/api/v1/farmer/transactions", {FARMER}, None),
     ("POST", "/api/v1/farmer/documents/upload", {FARMER}, None),
+    ("GET", "/api/v1/farmer/documents", {FARMER}, None),
 ]
 
 # Routes that carry no RBAC decision of their own.

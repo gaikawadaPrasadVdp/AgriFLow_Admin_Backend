@@ -152,7 +152,7 @@ async def get_seed(
     # {seed_id}: UUID route declared first would intercept "/purchases"
     # and fail its UUID conversion instead of falling through.
     seed = await db.get(Seed, seed_id)
-    if seed is None:
+    if seed is None or not seed.is_active:
         raise NotFoundError("Seed not found")
     wh_map = await purchase_service.get_warehouses_for_seeds(db, [seed.id])
     return SuccessResponse(data=seed_out(seed, wh_map.get(seed.id, [])))

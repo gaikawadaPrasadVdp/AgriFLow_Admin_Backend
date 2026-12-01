@@ -310,6 +310,11 @@ async def update_booking_status(
             raise ForbiddenError("You can only cancel your own bookings")
         if new_status != BookingStatus.CANCELLED:
             raise ForbiddenError("Farmers may only cancel a booking, not change it to any other status")
+        if booking.status not in {BookingStatus.PENDING, BookingStatus.CONFIRMED}:
+            raise InvalidStateTransitionError(
+                f"Farmers cannot cancel a booking once it is {booking.status.value}",
+                details={"from": booking.status.value, "to": BookingStatus.CANCELLED.value},
+            )
 
     allowed_next = _VALID_TRANSITIONS.get(booking.status, set())
     if new_status not in allowed_next:

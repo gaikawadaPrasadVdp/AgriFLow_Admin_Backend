@@ -274,16 +274,19 @@ async def complete_visit(
 
 
 async def list_active_crops(
-    db: AsyncSession, *, params: PageParams | None = None
+    db: AsyncSession, *, actor: User | None = None, params: PageParams | None = None
 ) -> tuple[list[Crop], int]:
     from app.models.enums import CropStatus
 
     params = params or PageParams(page=1, page_size=100)
     active = (Crop.status == CropStatus.GROWING) & Crop.deleted_at.is_(None)
     base = select(Crop).where(active)
-    total = (
-        await db.execute(select(func.count()).select_from(Crop).where(active))
-    ).scalar_one()
+    count_base = select(func.count()).select_from(Crop).where(active)
+    if actor is not None:
+        base, count_base = await region_scope.apply_farmer_id_region_scope(
+            db, base, count_base, actor=actor, farmer_id_col=Crop.farmer_id
+        )
+    total = (await db.execute(count_base)).scalar_one()
     rows = (
         await db.execute(
             base.order_by(Crop.created_at.desc())

@@ -110,3 +110,23 @@ async def list_offers(
 ):
     sales, total = await grain_sale_service.list_grain_sales_for_actor(db, actor=farmer, params=params)
     return paginated([offer_out(x) for x in sales], total, params)
+
+
+@router.get("/offers/{sale_id}", response_model=SuccessResponse[s.GrainOfferOut])
+async def get_offer(
+    sale_id: uuid.UUID,
+    farmer: Annotated[User, Depends(require_farmer("grain_sale.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    sale = await grain_sale_service.get_own_grain_sale(db, farmer=farmer, sale_id=sale_id)
+    return SuccessResponse(data=offer_out(sale))
+
+
+@router.delete("/offers/{sale_id}", response_model=MessageResponse)
+async def cancel_offer(
+    sale_id: uuid.UUID,
+    farmer: Annotated[User, Depends(require_farmer("grain_sale.create"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    await grain_sale_service.cancel_own_grain_sale(db, farmer=farmer, sale_id=sale_id)
+    return MessageResponse(message="Grain sale offer cancelled")

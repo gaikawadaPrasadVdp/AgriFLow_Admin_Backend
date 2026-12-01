@@ -36,10 +36,10 @@ async def list_crops(
 @router.get("/active", response_model=PaginatedResponse[CropPublic])
 async def list_active_crops(
     params: Pagination,
-    _: Annotated[object, Depends(require_permission("crop.read"))],
+    actor: Annotated[object, Depends(require_permission("visit.create"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    crops, total = await crop_service.list_active_crops(db, params=params)
+    crops, total = await crop_service.list_active_crops(db, actor=actor, params=params)
     return _page(crops, total, params)
 
 

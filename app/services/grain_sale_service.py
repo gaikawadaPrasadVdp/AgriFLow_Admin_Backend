@@ -36,12 +36,58 @@ from app.schemas.common import PageParams
 from app.services import audit_service, market_rate_service, notification_service, region_scope
 
 _VALID_TRANSITIONS: dict[GrainSaleStatus, set[GrainSaleStatus]] = {
-    GrainSaleStatus.PENDING: {GrainSaleStatus.RECEIVED, GrainSaleStatus.APPROVED, GrainSaleStatus.REJECTED},
+    GrainSaleStatus.PENDING: {
+        GrainSaleStatus.RECEIVED,
+        GrainSaleStatus.APPROVED,
+        GrainSaleStatus.REJECTED,
+        GrainSaleStatus.CANCELLED,
+    },
     GrainSaleStatus.RECEIVED: {GrainSaleStatus.APPROVED, GrainSaleStatus.REJECTED},
     GrainSaleStatus.APPROVED: {GrainSaleStatus.PAID},
     GrainSaleStatus.REJECTED: set(),
     GrainSaleStatus.PAID: set(),
+    GrainSaleStatus.CANCELLED: set(),
 }
+
+
+async def get_own_grain_sale(db: AsyncSession, *, farmer: User, sale_id: uuid.UUID) -> GrainSale:
+    sale = await db.get(GrainSale, sale_id)
+    if sale is None or sale.farmer_id != farmer.id:
+        raise NotFoundError("Grain sale not found")
+    return sale
+
+
+async def cancel_own_grain_sale(db: AsyncSession, *, farmer: User, sale_id: uuid.UUID) -> GrainSale:
+    result = await db.execute(select(GrainSale).where(GrainSale.id == sale_id).with_for_update())
+    sale = result.scalar_one_or_none()
+    if sale is None or sale.farmer_id != farmer.id:
+        raise NotFoundError("Grain sale not found")
+    if GrainSaleStatus.CANCELLED not in _VALID_TRANSITIONS.get(sale.status, set()):
+        raise InvalidStateTransitionError(
+            f"Cannot cancel a grain sale offer in status {sale.status.value}",
+            details={"from": sale.status.value, "to": GrainSaleStatus.CANCELLED.value},
+        )
+    sale.status = GrainSaleStatus.CANCELLED
+    await notification_service.notify_roles(
+        db,
+        roles=[UserRole.SUPER_ADMIN, UserRole.MANAGER],
+        title="Grain sale offer cancelled",
+        message=f"{farmer.name} cancelled their {sale.grain_type} offer ({sale.raw_material_kg} kg).",
+        type_=NotificationType.WARNING,
+        reference_type="grain_sale",
+        reference_id=sale.id,
+    )
+    await audit_service.record(
+        db,
+        actor_id=farmer.id,
+        action="grain_sale.cancel",
+        entity_type="grain_sale",
+        entity_id=sale.id,
+        old_value={"status": GrainSaleStatus.PENDING.value},
+        new_value={"status": GrainSaleStatus.CANCELLED.value},
+    )
+    await db.flush()
+    return sale
 
 
 async def create_grain_sale(

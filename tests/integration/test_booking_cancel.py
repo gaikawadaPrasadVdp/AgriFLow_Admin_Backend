@@ -108,3 +108,34 @@ async def test_farmer_cannot_cancel_another_farmers_booking(client, db_session, 
         headers=auth_headers(active_farmer),
     )
     assert resp.status_code == 403
+
+
+async def test_farmer_cannot_cancel_delivered_booking(client, db_session, active_farmer, manager):
+    warehouse, slot = await _create_warehouse_and_slot(db_session)
+    create_resp = await client.post(
+        "/api/v1/bookings",
+        json={
+            "warehouse_id": str(warehouse.id), "warehouse_slot_id": str(slot.id),
+            "booking_date": str(date.today()), "delivery_address": "123 Farm Rd",
+            "grain_type": "Rice", "quantity_kg": "10",
+        },
+        headers=auth_headers(active_farmer),
+    )
+    booking_id = create_resp.json()["data"]["id"]
+
+    await client.patch(
+        f"/api/v1/bookings/{booking_id}/status",
+        json={"status": "confirmed"},
+        headers=auth_headers(manager),
+    )
+    await client.patch(
+        f"/api/v1/bookings/{booking_id}/status",
+        json={"status": "delivered"},
+        headers=auth_headers(manager),
+    )
+
+    resp = await client.delete(
+        f"/api/v1/farmer/grain-sales/bookings/{booking_id}",
+        headers=auth_headers(active_farmer),
+    )
+    assert resp.status_code == 422

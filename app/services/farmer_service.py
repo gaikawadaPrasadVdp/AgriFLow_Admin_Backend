@@ -71,7 +71,7 @@ async def request_bank_change(
 
     await notification_service.notify_roles(
         db,
-        roles=[UserRole.MANAGER, UserRole.SUPER_ADMIN],
+        roles=[UserRole.SUPER_ADMIN],
         title="New bank change request",
         message=f"{farmer.name} requested a bank detail change.",
         type_=NotificationType.INFO,
