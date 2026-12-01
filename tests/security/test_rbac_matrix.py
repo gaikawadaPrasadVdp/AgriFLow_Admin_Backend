@@ -74,6 +74,7 @@ ENDPOINTS: list[tuple[str, str, set[str], dict | None]] = [
         {"current_password": "testpass123", "new_password": "anotherpass123"},
     ),
     ("GET", "/api/v1/notifications", set(ALL_ROLES), None),
+    ("GET", "/api/v1/notifications/unread-count", set(ALL_ROLES), None),
     ("PATCH", "/api/v1/notifications/read-all", set(ALL_ROLES), None),
     ("PATCH", f"/api/v1/notifications/{_ID}/read", set(ALL_ROLES), None),
     ("POST", "/api/v1/events/ticket", set(ALL_ROLES), None),

@@ -44,7 +44,10 @@ async def purchase(
     body: s.SeedPurchaseIn,
     farmer: Annotated[User, Depends(require_farmer("seed.purchase"))],
     db: Annotated[AsyncSession, Depends(get_db)],
-    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    idempotency_key: Annotated[
+        str | None,
+        Header(alias="Idempotency-Key", min_length=1, max_length=128),
+    ] = None,
 ):
     warehouse_id = body.warehouse_id
     if warehouse_id is None:
@@ -53,9 +56,21 @@ async def purchase(
     if body.warehouse_id is not None and (warehouse is None or not warehouse.is_active):
         raise NotFoundError("Warehouse not found")
 
-    grade_val = body.grade.value if hasattr(body.grade, "value") else (str(body.grade) if body.grade else None)
-    if idempotency_key and idempotency_key.strip():
-        _order, receipt = await purchase_service.purchase_seeds_idempotent(
+    grade = body.grade.value if hasattr(body.grade, "value") else (str(body.grade) if body.grade else None)
+    if idempotency_key is None:
+        order = await purchase_service.purchase_seeds(
+            db,
+            farmer=farmer,
+            seed_id=body.seed_id,
+            quantity_kg=body.quantity_kg,
+            warehouse_id=warehouse_id,
+            payment_method=body.payment_method,
+            upi_id=None,
+            grade=grade,
+            pickup_date=body.pickup_date,
+        )
+    else:
+        _, receipt = await purchase_service.purchase_seeds_idempotent(
             db,
             farmer=farmer,
             seed_id=body.seed_id,
@@ -64,22 +79,10 @@ async def purchase(
             payment_method=body.payment_method,
             upi_id=None,
             idempotency_key=idempotency_key,
-            grade=grade_val,
+            grade=grade,
             pickup_date=body.pickup_date,
         )
         return SuccessResponse(data=s.SeedPurchaseReceipt(**receipt), message="Order placed successfully!")
-
-    order = await purchase_service.purchase_seeds(
-        db,
-        farmer=farmer,
-        seed_id=body.seed_id,
-        quantity_kg=body.quantity_kg,
-        warehouse_id=warehouse_id,
-        payment_method=body.payment_method,
-        upi_id=None,
-        grade=grade_val,
-        pickup_date=body.pickup_date,
-    )
     seed = await db.get(Seed, body.seed_id)
     receipt_wh = await db.get(Warehouse, order.warehouse_id) if order.warehouse_id else None
     return SuccessResponse(

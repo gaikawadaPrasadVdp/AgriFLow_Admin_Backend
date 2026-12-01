@@ -19,7 +19,7 @@ from decimal import Decimal
 from sqlalchemy import String, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import InvalidStateTransitionError, NotFoundError
+from app.core.exceptions import InvalidStateTransitionError, NotFoundError, ValidationError
 from app.models.enums import (
     GrainSaleStatus,
     NotificationType,
@@ -198,6 +198,18 @@ async def review_grain_sale(
         raise InvalidStateTransitionError(
             f"Cannot move grain sale from {sale.status.value} to {target_status.value}",
             details={"from": sale.status.value, "to": target_status.value},
+        )
+
+    if good_quantity_kg < 0 or bad_quantity_kg < 0:
+        raise ValidationError("Inspection quantities must be zero or greater")
+    if abs((good_quantity_kg + bad_quantity_kg) - sale.raw_material_kg) > Decimal("0.01"):
+        raise ValidationError(
+            "good_quantity_kg + bad_quantity_kg must equal raw_material_kg",
+            details={
+                "raw_material_kg": str(sale.raw_material_kg),
+                "good_quantity_kg": str(good_quantity_kg),
+                "bad_quantity_kg": str(bad_quantity_kg),
+            },
         )
 
     resolved_booking_id: uuid.UUID | None = booking_slot_id

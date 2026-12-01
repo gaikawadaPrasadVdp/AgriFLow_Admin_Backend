@@ -432,7 +432,10 @@ async def create_warehouse(
     location: str | None = None, contact_number: str | None = None, manager_id: uuid.UUID | None = None,
 ) -> Warehouse:
     warehouse = Warehouse(
-        name=name, address=address, location=location, contact_number=contact_number,
+        name=name.strip(),
+        address=address.strip(),
+        location=(location.strip() or None) if location is not None else None,
+        contact_number=(contact_number.strip() or None) if contact_number is not None else None,
         total_capacity_kg=total_capacity_kg, manager_id=manager_id
     )
     db.add(warehouse)
@@ -463,8 +466,9 @@ async def update_warehouse(
 
     old_val = {"name": warehouse.name, "total_capacity_kg": str(warehouse.total_capacity_kg)}
     for k, v in fields.items():
-        if v is not None:
-            setattr(warehouse, k, v)
+        if k in {"location", "contact_number"} and isinstance(v, str):
+            v = v.strip() or None
+        setattr(warehouse, k, v)
 
     await notification_service.notify_super_admins(
         db,

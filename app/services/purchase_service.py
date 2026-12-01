@@ -13,7 +13,7 @@ oversell race the legacy schema was built to prevent (Master Plan §1.3 /
 import hashlib
 import json
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal
 
 from sqlalchemy import String, bindparam, cast, delete, func, or_, select
@@ -419,22 +419,22 @@ async def purchase_seeds_idempotent(
     upi_id: str | None,
     idempotency_key: str,
     grade: str | None = None,
-    pickup_date=None,
-) -> tuple[SeedPurchase, dict]:
+    pickup_date: date | None = None,
+) -> tuple[SeedPurchase, dict[str, object]]:
     """Serialize duplicate client retries cleanly using a per-(user, key)
     PostgreSQL advisory transaction lock plus persistent IdempotencyRecord."""
-    clean_key = idempotency_key.strip()
-    if not clean_key or len(clean_key) > 128:
-        raise ValidationError("Idempotency-Key must be between 1 and 128 characters")
+    key = idempotency_key.strip()
+    if not key or len(key) > 128:
+        raise ValidationError("Idempotency-Key must contain 1 to 128 characters")
 
     lock_key = int.from_bytes(
-        hashlib.sha256(f"idemp:seed_purchase:{farmer.id}:{clean_key}".encode()).digest()[:8],
+        hashlib.sha256(f"idemp:seed_purchase:{farmer.id}:{key}".encode()).digest()[:8],
         "big",
         signed=True,
     )
     await db.execute(select(func.pg_advisory_xact_lock(bindparam("lk", lock_key))))
 
-    req_hash = _build_purchase_request_hash(
+    request_hash = _build_purchase_request_hash(
         seed_id=seed_id,
         quantity_kg=quantity_kg,
         warehouse_id=warehouse_id,
@@ -444,26 +444,27 @@ async def purchase_seeds_idempotent(
         pickup_date=pickup_date,
     )
 
-    existing = (
+    record = (
         await db.execute(
             select(IdempotencyRecord).where(
                 IdempotencyRecord.user_id == farmer.id,
-                IdempotencyRecord.idempotency_key == clean_key,
+                IdempotencyRecord.idempotency_key == key,
             )
         )
     ).scalar_one_or_none()
 
-    if existing is not None:
-        if existing.request_hash != req_hash:
-            raise ConflictError(
-                "Idempotency-Key was already used with a different purchase payload"
-            )
-        order = await db.get(SeedPurchase, uuid.UUID(existing.response_data["order_id"]))
+    if record is not None:
+        if record.operation != "seed_purchase" or record.request_hash != request_hash:
+            raise ConflictError("Idempotency-Key was already used for a different request")
+        order_id = record.response_data.get("order_id")
+        if not isinstance(order_id, str):
+            raise ConflictError("Stored idempotency response is invalid")
+        order = await db.get(SeedPurchase, uuid.UUID(order_id))
         if order is None:
-            raise NotFoundError("Cached seed purchase order not found")
-        return order, dict(existing.response_data)
+            raise ConflictError("Stored seed purchase is no longer available")
+        return order, record.response_data
 
-    purchase = await purchase_seeds(
+    order = await purchase_seeds(
         db,
         farmer=farmer,
         seed_id=seed_id,
@@ -474,12 +475,12 @@ async def purchase_seeds_idempotent(
         grade=grade,
         pickup_date=pickup_date,
     )
-    purchase.idempotency_key = clean_key
+    order.idempotency_key = key
 
-    seed = await db.get(Seed, purchase.seed_id)
-    receipt_wh = await db.get(Warehouse, purchase.warehouse_id) if purchase.warehouse_id else None
-    receipt = _build_purchase_receipt(
-        purchase,
+    seed = await db.get(Seed, order.seed_id)
+    receipt_wh = await db.get(Warehouse, order.warehouse_id) if order.warehouse_id else None
+    response_data = _build_purchase_receipt(
+        order,
         seed.name if seed else "",
         receipt_wh.name if receipt_wh else None,
     )
@@ -487,15 +488,15 @@ async def purchase_seeds_idempotent(
     db.add(
         IdempotencyRecord(
             user_id=farmer.id,
-            idempotency_key=clean_key,
+            idempotency_key=key,
             operation="seed_purchase",
-            request_hash=req_hash,
+            request_hash=request_hash,
             response_code=201,
-            response_data=receipt,
+            response_data=response_data,
         )
     )
     await db.flush()
-    return purchase, receipt
+    return order, response_data
 
 
 async def list_purchases_for_actor(db: AsyncSession, *, actor: User, params: PageParams) -> tuple[list[SeedPurchase], int]:
@@ -550,6 +551,8 @@ async def update_purchase_status(
     if purchase is None:
         raise NotFoundError("Seed purchase not found")
     old_status = purchase.payment_status
+    if old_status == new_status:
+        return purchase
     if old_status != PaymentStatus.PENDING and new_status != old_status:
         raise ConflictError(f"A {old_status.value} purchase cannot be moved to {new_status.value}")
     purchase.payment_status = new_status

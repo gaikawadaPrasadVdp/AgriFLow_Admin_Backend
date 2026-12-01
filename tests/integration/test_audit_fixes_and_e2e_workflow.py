@@ -635,6 +635,13 @@ async def test_farmer_and_manager_operations_notify_super_admin(
     )
     assert pay_purchase_resp.status_code == 200, pay_purchase_resp.text
 
+    repeated_payment_resp = await client.patch(
+        f"/api/v1/seed-purchases/{order_id}/status",
+        headers=auth_headers(manager),
+        json={"payment_status": "paid"},
+    )
+    assert repeated_payment_resp.status_code == 200, repeated_payment_resp.text
+
     bill_resp = await client.post(
         "/api/v1/transactions",
         headers=auth_headers(manager),
@@ -659,6 +666,20 @@ async def test_farmer_and_manager_operations_notify_super_admin(
     assert "New crop registered" in titles
     assert "Seed purchase status updated" in titles
     assert "Manual bill recorded" in titles
+
+    unread_count_resp = await client.get(
+        "/api/v1/notifications/unread-count",
+        headers=auth_headers(super_admin),
+    )
+    assert unread_count_resp.status_code == 200, unread_count_resp.text
+    assert unread_count_resp.json()["data"]["unread_count"] == 4
+    seed_status_notifications = [
+        n
+        for n in admin_notifs.json()["data"]
+        if n["title"] == "Seed purchase status updated"
+        and n["reference_id"] == order_id
+    ]
+    assert len(seed_status_notifications) == 1
 
     # 5. Event Logs (audit-logs) include farmer & manager operations with actor metadata & role filter
     farmer_logs = await client.get(

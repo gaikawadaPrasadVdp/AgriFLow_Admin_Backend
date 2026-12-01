@@ -1,11 +1,12 @@
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Header
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.core.dependencies import Pagination, require_permission
+from app.models.user import User
 from app.schemas.common import PaginatedResponse, SuccessResponse
 from app.schemas.common import Pagination as PaginationSchema
 from app.schemas.seed import SeedPurchaseCreate, SeedPurchasePublic, SeedPurchaseStatusUpdate
@@ -17,22 +18,39 @@ router = APIRouter(prefix="/seed-purchases", tags=["seed-purchases"])
 @router.post("", response_model=SuccessResponse[SeedPurchasePublic], status_code=201)
 async def create_purchase(
     body: SeedPurchaseCreate,
-    farmer: Annotated[object, Depends(require_permission("seed.purchase"))],
+    farmer: Annotated[User, Depends(require_permission("seed.purchase"))],
     db: Annotated[AsyncSession, Depends(get_db)],
+    idempotency_key: Annotated[
+        str | None,
+        Header(alias="Idempotency-Key", min_length=1, max_length=128),
+    ] = None,
 ):
     # This is the concurrency-critical path (Master Plan Module 6) — see
     # app.services.purchase_service.purchase_seeds for the row-locked
     # transactional implementation.
-    purchase = await purchase_service.purchase_seeds(
-        db,
-        farmer=farmer,
-        seed_id=body.seed_id,
-        quantity_kg=body.quantity_kg,
-        warehouse_id=body.warehouse_id,
-        payment_method=body.payment_method,
-        upi_id=body.upi_id,
-        grade=body.grade,
-    )
+    if idempotency_key is None:
+        purchase = await purchase_service.purchase_seeds(
+            db,
+            farmer=farmer,
+            seed_id=body.seed_id,
+            quantity_kg=body.quantity_kg,
+            warehouse_id=body.warehouse_id,
+            payment_method=body.payment_method,
+            upi_id=body.upi_id,
+            grade=body.grade,
+        )
+    else:
+        purchase, _ = await purchase_service.purchase_seeds_idempotent(
+            db,
+            farmer=farmer,
+            seed_id=body.seed_id,
+            quantity_kg=body.quantity_kg,
+            warehouse_id=body.warehouse_id,
+            payment_method=body.payment_method,
+            upi_id=body.upi_id,
+            grade=body.grade,
+            idempotency_key=idempotency_key,
+        )
     return SuccessResponse(data=SeedPurchasePublic.model_validate(purchase))
 
 

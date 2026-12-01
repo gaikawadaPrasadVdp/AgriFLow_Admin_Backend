@@ -36,6 +36,10 @@ class MessageResponse(BaseModel):
     message: str
 
 
+class UnreadCountResponse(BaseModel):
+    unread_count: int
+
+
 class ErrorDetail(BaseModel):
     code: str
     message: str

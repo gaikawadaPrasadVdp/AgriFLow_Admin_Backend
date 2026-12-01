@@ -1,17 +1,23 @@
 import uuid
 from datetime import datetime
 from decimal import Decimal
+from typing import Annotated
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 from app.models.enums import GrainGrade, GrainSaleStatus
 from app.schemas.common import ORMBase
 
+GrainType = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=2, max_length=80),
+]
+
 
 class GrainSaleCreate(BaseModel):
-    grain_type: str = Field(min_length=2, max_length=80)
+    grain_type: GrainType
     grade: GrainGrade
-    raw_material_kg: Decimal = Field(gt=0)
+    raw_material_kg: Decimal = Field(gt=0, max_digits=14, decimal_places=2)
     crop_id: uuid.UUID | None = None
 
 
@@ -38,8 +44,8 @@ class GrainSaleReviewRequest(BaseModel):
     slot's crop_inspection (when linked to a booking), which determines
     wastage_kg and good_material_kg, then the sale moves to `approved`."""
     booking_slot_id: uuid.UUID | None = None
-    good_quantity_kg: Decimal = Field(ge=0)
-    bad_quantity_kg: Decimal = Field(ge=0)
+    good_quantity_kg: Decimal = Field(ge=0, max_digits=14, decimal_places=2)
+    bad_quantity_kg: Decimal = Field(ge=0, max_digits=14, decimal_places=2)
     rejection_reason: str | None = None
     approve: bool = True
 
@@ -60,21 +66,21 @@ class CropInspectionPublic(ORMBase):
 
 class GrainProcureRequest(BaseModel):
     farmer_id: uuid.UUID
-    grain_type: str = Field(min_length=2, max_length=80)
+    grain_type: GrainType
     grade: GrainGrade
-    raw_material_kg: Decimal = Field(gt=0)
-    good_material_kg: Decimal = Field(ge=0)
-    wastage_kg: Decimal = Field(ge=0)
+    raw_material_kg: Decimal = Field(gt=0, max_digits=14, decimal_places=2)
+    good_material_kg: Decimal = Field(ge=0, max_digits=14, decimal_places=2)
+    wastage_kg: Decimal = Field(ge=0, max_digits=14, decimal_places=2)
     warehouse_id: uuid.UUID | None = None
 
 
 class BookingInspectionRequest(BaseModel):
-    good_quantity_kg: Decimal = Field(ge=0)
-    bad_quantity_kg: Decimal = Field(ge=0)
+    good_quantity_kg: Decimal = Field(ge=0, max_digits=14, decimal_places=2)
+    bad_quantity_kg: Decimal = Field(ge=0, max_digits=14, decimal_places=2)
     rejection_reason: str | None = None
     notes: str | None = None
 
 
 class GrainYieldUpdateRequest(BaseModel):
-    good_material_kg: Decimal = Field(ge=0)
-    wastage_kg: Decimal = Field(ge=0)
+    good_material_kg: Decimal = Field(ge=0, max_digits=14, decimal_places=2)
+    wastage_kg: Decimal = Field(ge=0, max_digits=14, decimal_places=2)
