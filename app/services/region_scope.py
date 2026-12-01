@@ -77,3 +77,14 @@ async def ensure_farmer_in_actor_region(
     ).scalar_one_or_none()
     if match is None:
         raise ForbiddenError("Farmer is outside your assigned region")
+
+
+def apply_sort_order(sort_columns: dict, params, default_col, tie_breaker=None):
+    """Resolve a whitelisted SQLAlchemy ORDER BY tuple from PageParams."""
+    key = (getattr(params, "sort", None) or "").lower()
+    sort_col = sort_columns.get(key, default_col)
+    is_asc = (getattr(params, "order", None) or "desc").lower() == "asc"
+    expr = sort_col.asc().nullslast() if is_asc else sort_col.desc().nullslast()
+    if tie_breaker is not None and sort_col is not tie_breaker:
+        return (expr, tie_breaker.desc())
+    return (expr,)

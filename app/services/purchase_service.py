@@ -33,7 +33,7 @@ from app.models.seed import Seed, SeedPurchase, SeedWarehouse
 from app.models.user import User
 from app.models.warehouse import Warehouse
 from app.schemas.common import PageParams
-from app.services import audit_service, notification_service
+from app.services import audit_service, notification_service, region_scope
 
 
 def _generate_invoice_number(prefix: str) -> str:
@@ -524,7 +524,20 @@ async def list_purchases_for_actor(db: AsyncSession, *, actor: User, params: Pag
     count_query = select(func.count()).select_from(SeedPurchase).where(*filters)
 
     total = (await db.execute(count_query)).scalar_one()
-    query = query.order_by(SeedPurchase.created_at.desc()).offset((params.page - 1) * params.page_size).limit(params.page_size)
+    order_by = region_scope.apply_sort_order(
+        {
+            "invoice_number": SeedPurchase.invoice_number,
+            "quantity_kg": SeedPurchase.quantity_kg,
+            "price_per_kg": SeedPurchase.price_per_kg,
+            "total_amount": SeedPurchase.total_amount,
+            "payment_status": SeedPurchase.payment_status,
+            "created_at": SeedPurchase.created_at,
+        },
+        params,
+        SeedPurchase.created_at,
+        tie_breaker=SeedPurchase.created_at,
+    )
+    query = query.order_by(*order_by).offset((params.page - 1) * params.page_size).limit(params.page_size)
     rows = (await db.execute(query)).scalars().all()
     return list(rows), total
 

@@ -35,7 +35,7 @@ from app.models.seed import Seed, SeedPurchase
 from app.models.user import StaffProfile, User
 from app.models.warehouse import BookingSlot, Warehouse
 from app.schemas.common import PageParams
-from app.services import audit_service, auth_service
+from app.services import audit_service, auth_service, region_scope
 
 
 async def create_manager(
@@ -96,7 +96,13 @@ async def list_managers(db: AsyncSession, *, params: PageParams) -> tuple[list[U
     query = select(User).where(*filters).options(selectinload(User.staff_profile))
     count_query = select(func.count()).select_from(User).where(*filters)
     total = (await db.execute(count_query)).scalar_one()
-    query = query.order_by(User.created_at.desc()).offset((params.page - 1) * params.page_size).limit(params.page_size)
+    order_by = region_scope.apply_sort_order(
+        {"name": User.name, "phone": User.phone, "email": User.email, "status": User.status, "created_at": User.created_at},
+        params,
+        User.created_at,
+        tie_breaker=User.created_at,
+    )
+    query = query.order_by(*order_by).offset((params.page - 1) * params.page_size).limit(params.page_size)
     rows = (await db.execute(query)).scalars().all()
     return list(rows), total
 
@@ -197,8 +203,14 @@ async def list_audit_logs(
     query = select(AuditLog).where(*filters)
     count_query = select(func.count()).select_from(AuditLog).where(*filters)
     total = (await db.execute(count_query)).scalar_one()
+    order_by = region_scope.apply_sort_order(
+        {"created_at": AuditLog.created_at, "action": AuditLog.action, "entity_type": AuditLog.entity_type},
+        params,
+        AuditLog.created_at,
+        tie_breaker=AuditLog.created_at,
+    )
     query = (
-        query.order_by(AuditLog.created_at.desc())
+        query.order_by(*order_by)
         .offset((params.page - 1) * params.page_size)
         .limit(params.page_size)
     )

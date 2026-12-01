@@ -266,8 +266,20 @@ async def list_bookings_for_actor(
         )
 
     total = (await db.execute(count_query)).scalar_one()
+    order_by = region_scope.apply_sort_order(
+        {
+            "booking_date": BookingSlot.booking_date,
+            "grain_type": BookingSlot.grain_type,
+            "quantity_kg": BookingSlot.quantity_kg,
+            "status": BookingSlot.status,
+            "created_at": BookingSlot.created_at,
+        },
+        params,
+        BookingSlot.created_at,
+        tie_breaker=BookingSlot.created_at,
+    )
     query = (
-        query.order_by(BookingSlot.created_at.desc())
+        query.order_by(*order_by)
         .offset((params.page - 1) * params.page_size)
         .limit(params.page_size)
     )

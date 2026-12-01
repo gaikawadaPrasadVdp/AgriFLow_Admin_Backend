@@ -112,7 +112,19 @@ async def list_grain_sales_for_actor(db: AsyncSession, *, actor: User, params: P
         )
 
     total = (await db.execute(count_query)).scalar_one()
-    query = query.order_by(GrainSale.created_at.desc()).offset((params.page - 1) * params.page_size).limit(params.page_size)
+    order_by = region_scope.apply_sort_order(
+        {
+            "grain_type": GrainSale.grain_type,
+            "good_material_kg": GrainSale.good_material_kg,
+            "total_amount": GrainSale.total_amount,
+            "status": GrainSale.status,
+            "created_at": GrainSale.created_at,
+        },
+        params,
+        GrainSale.created_at,
+        tie_breaker=GrainSale.created_at,
+    )
+    query = query.order_by(*order_by).offset((params.page - 1) * params.page_size).limit(params.page_size)
     rows = (await db.execute(query)).scalars().all()
     return list(rows), total
 

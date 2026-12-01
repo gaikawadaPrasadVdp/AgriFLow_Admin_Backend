@@ -113,10 +113,28 @@ async def list_crops_for_actor(
     if params.status:
         query = query.where(Crop.status == params.status)
         count_query = count_query.where(Crop.status == params.status)
+    if params.search and params.search.strip():
+        like = f"%{params.search.strip()}%"
+        farmer_ids = select(User.id).where(or_(User.name.ilike(like), User.phone.ilike(like)))
+        search_clause = or_(Crop.crop_type.ilike(like), Crop.crop_name.ilike(like), Crop.farmer_id.in_(farmer_ids))
+        query = query.where(search_clause)
+        count_query = count_query.where(search_clause)
 
     total = (await db.execute(count_query)).scalar_one()
+    order_by = region_scope.apply_sort_order(
+        {
+            "crop_type": Crop.crop_type,
+            "acres": Crop.acres,
+            "sowing_date": Crop.sowing_date,
+            "status": Crop.status,
+            "created_at": Crop.created_at,
+        },
+        params,
+        Crop.created_at,
+        tie_breaker=Crop.created_at,
+    )
     query = (
-        query.order_by(Crop.created_at.desc())
+        query.order_by(*order_by)
         .offset((params.page - 1) * params.page_size)
         .limit(params.page_size)
     )
@@ -154,8 +172,23 @@ async def list_visits_for_actor(
         )
 
     total = (await db.execute(count_query)).scalar_one()
+    order_by = (
+        (FarmVisit.scheduled_date.asc().nullslast(), FarmVisit.created_at.desc())
+        if (params.sort or "created_at") == "created_at" and (params.order or "desc") == "desc"
+        else region_scope.apply_sort_order(
+            {
+                "scheduled_date": FarmVisit.scheduled_date,
+                "visit_month": FarmVisit.visit_month,
+                "status": FarmVisit.status,
+                "created_at": FarmVisit.created_at,
+            },
+            params,
+            FarmVisit.scheduled_date,
+            tie_breaker=FarmVisit.created_at,
+        )
+    )
     query = (
-        query.order_by(FarmVisit.scheduled_date.asc().nullslast(), FarmVisit.created_at.desc())
+        query.order_by(*order_by)
         .offset((params.page - 1) * params.page_size)
         .limit(params.page_size)
     )

@@ -150,3 +150,15 @@ async def test_regional_manager_scoping_filters_farmers_crops_and_blocks_cross_r
         assert all_resp.status_code == 200
         ids = {f["id"] for f in all_resp.json()["data"]}
         assert {str(pune_farmer.id), str(nagpur_farmer.id)}.issubset(ids)
+
+    # Whitelisted sorting checks (?sort=name&order=asc/desc and unknown sort column fallback)
+    asc_resp = await client.get("/api/v1/farmers?page_size=50&search=Farmer&sort=name&order=asc", headers=admin_headers)
+    desc_resp = await client.get("/api/v1/farmers?page_size=50&search=Farmer&sort=name&order=desc", headers=admin_headers)
+    invalid_resp = await client.get("/api/v1/farmers?page_size=50&search=Farmer&sort=password_hash&order=asc", headers=admin_headers)
+    assert asc_resp.status_code == 200
+    assert desc_resp.status_code == 200
+    assert invalid_resp.status_code == 200
+    asc_names = [f["name"] for f in asc_resp.json()["data"] if f["id"] in {str(pune_farmer.id), str(nagpur_farmer.id)}]
+    desc_names = [f["name"] for f in desc_resp.json()["data"] if f["id"] in {str(pune_farmer.id), str(nagpur_farmer.id)}]
+    assert asc_names == ["Nagpur Farmer", "Pune Farmer"]
+    assert desc_names == ["Pune Farmer", "Nagpur Farmer"]
