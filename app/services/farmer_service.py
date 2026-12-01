@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import String, cast, func, select
+from sqlalchemy import String, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -155,8 +155,13 @@ async def list_farmers(
         count_query = count_query.where(User.name.ilike(pattern) | User.phone.ilike(pattern))
 
     total = (await db.execute(count_query)).scalar_one()
-    sort_col = getattr(User, params.sort, User.created_at)
-    query = query.order_by(sort_col.desc() if params.order == "desc" else sort_col.asc())
+    order_by = region_scope.apply_sort_order(
+        {"name": User.name, "phone": User.phone, "status": User.status, "created_at": User.created_at},
+        params,
+        User.created_at,
+        tie_breaker=User.created_at,
+    )
+    query = query.order_by(*order_by)
     query = query.offset((params.page - 1) * params.page_size).limit(params.page_size)
 
     farmers = (await db.execute(query)).scalars().all()
@@ -333,10 +338,31 @@ async def list_bank_change_requests(
     if params.status:
         query = query.where(BankChangeRequest.status == params.status)
         count_query = count_query.where(BankChangeRequest.status == params.status)
+    if params.search and params.search.strip():
+        like = f"%{params.search.strip()}%"
+        farmer_ids = select(User.id).where(or_(User.name.ilike(like), User.phone.ilike(like)))
+        search_clause = or_(
+            BankChangeRequest.bank_name.ilike(like),
+            BankChangeRequest.ifsc_code.ilike(like),
+            BankChangeRequest.farmer_id.in_(farmer_ids),
+        )
+        query = query.where(search_clause)
+        count_query = count_query.where(search_clause)
 
     total = (await db.execute(count_query)).scalar_one()
+    order_by = region_scope.apply_sort_order(
+        {
+            "requested_at": BankChangeRequest.requested_at,
+            "created_at": BankChangeRequest.requested_at,
+            "status": BankChangeRequest.status,
+            "bank_name": BankChangeRequest.bank_name,
+        },
+        params,
+        BankChangeRequest.requested_at,
+        tie_breaker=BankChangeRequest.requested_at,
+    )
     query = (
-        query.order_by(BankChangeRequest.requested_at.desc())
+        query.order_by(*order_by)
         .offset((params.page - 1) * params.page_size)
         .limit(params.page_size)
     )
