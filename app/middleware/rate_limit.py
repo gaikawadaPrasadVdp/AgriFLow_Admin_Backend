@@ -47,6 +47,15 @@ LOGIN_WINDOW = 60
 EXEMPT_PATHS = ("/health", "/metrics", "/api/v1/docs", "/api/v1/redoc", "/api/v1/openapi.json")
 
 
+def _client_ip(request: Request) -> str:
+    forwarded = request.headers.get("x-forwarded-for", "")
+    if forwarded:
+        first = forwarded.split(",", 1)[0].strip()
+        if first:
+            return first
+    return request.client.host if request.client else "unknown"
+
+
 def _principal(request: Request, client_ip: str) -> str:
     """The signed-in user when the request carries a valid access token,
     otherwise the client IP. Keying authenticated traffic on the user
@@ -64,11 +73,10 @@ def _principal(request: Request, client_ip: str) -> str:
     return f"ip:{client_ip}"
 
 
-def _buckets(request: Request, principal: str) -> list[tuple[str, int, int]]:
+def _buckets(request: Request, principal: str, client_ip: str) -> list[tuple[str, int, int]]:
     """Returns (key, limit, window_seconds) for every bucket this request
     counts against."""
     path = request.url.path
-    client_ip = request.client.host if request.client else "unknown"
 
     buckets: list[tuple[str, int, int]] = [
         (f"global:{principal}", settings.RATE_LIMIT_GLOBAL_PER_15MIN, GLOBAL_WINDOW)
@@ -96,9 +104,9 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                 return self._unavailable(request)
             return await call_next(request)
 
-        client_ip = request.client.host if request.client else "unknown"
+        client_ip = _client_ip(request)
         principal = _principal(request, client_ip)
-        buckets = _buckets(request, principal)
+        buckets = _buckets(request, principal, client_ip)
         now = int(time.time())
 
         try:

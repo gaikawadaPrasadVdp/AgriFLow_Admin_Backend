@@ -4,6 +4,7 @@ from decimal import Decimal
 
 from pydantic import BaseModel, EmailStr, Field, field_validator
 
+from app.core.security import mask_bank_account
 from app.models.enums import BankRequestStatus, BankStatus, DocumentType, UserStatus
 from app.schemas.admin import TransactionPublic
 from app.schemas.common import ORMBase
@@ -24,6 +25,11 @@ class FarmerProfilePublic(ORMBase):
     irrigation_type: str | None
     primary_crop: str | None
     secondary_crop: str | None
+
+    @field_validator("account_number", mode="before")
+    @classmethod
+    def _mask_account(cls, v: str | None) -> str | None:
+        return mask_bank_account(v)
 
 
 class UpdateFarmerProfileRequest(BaseModel):
@@ -53,6 +59,22 @@ class BankChangeRequestPublic(ORMBase):
     admin_notes: str | None
     requested_at: datetime
     reviewed_at: datetime | None
+
+    @field_validator("account_number", mode="before")
+    @classmethod
+    def _mask_account(cls, v: str | None) -> str | None:
+        return mask_bank_account(v)
+
+
+class FarmerBankDetailsReveal(BaseModel):
+    farmer_id: uuid.UUID
+    account_holder_name: str | None
+    bank_name: str | None
+    account_number: str | None
+    ifsc_code: str | None
+    branch_name: str | None
+    upi_id: str | None
+    aadhaar_number: str | None
 
 
 class BankChangeReviewRequest(BaseModel):

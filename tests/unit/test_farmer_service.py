@@ -48,7 +48,10 @@ async def test_bank_change_review_approves_and_updates_profile(db_session, activ
     assert reviewed.status.value == "approved"
 
     _, profile = await farmer_service.get_own_profile(db_session, user=active_farmer)
-    assert profile.account_number == "99999"
+    from app.core.security import decrypt_bank_account, mask_bank_account
+
+    assert decrypt_bank_account(profile.account_number) == "99999"
+    assert mask_bank_account(profile.account_number) == "XXXX-9999"
     assert profile.bank_name == "Bank A"
 
 

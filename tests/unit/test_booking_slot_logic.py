@@ -84,6 +84,7 @@ async def test_direct_warehouse_booking_succeeds_without_slot(mock_audit, mock_n
     wh = _make_warehouse(wh_id=wh_id, total_kg=Decimal("500000"), current_kg=Decimal("100000"))
 
     db = AsyncMock()
+    db.add = MagicMock()
     wh_res = MagicMock()
     wh_res.scalar_one_or_none.return_value = wh
 
@@ -117,6 +118,7 @@ async def test_insufficient_physical_capacity_rejected():
     wh = _make_warehouse(wh_id=wh_id, total_kg=Decimal("10000"), current_kg=Decimal("9500"))  # 500 kg left
 
     db = AsyncMock()
+    db.add = MagicMock()
     wh_res = MagicMock()
     wh_res.scalar_one_or_none.return_value = wh
     db.execute.return_value = wh_res
@@ -145,6 +147,7 @@ async def test_inactive_warehouse_rejected():
     wh = _make_warehouse(wh_id=wh_id, is_active=False)
 
     db = AsyncMock()
+    db.add = MagicMock()
     wh_res = MagicMock()
     wh_res.scalar_one_or_none.return_value = wh
     db.execute.return_value = wh_res
@@ -171,6 +174,7 @@ async def test_past_date_rejected():
     wh_id = uuid.uuid4()
     farmer = _make_user()
     db = AsyncMock()
+    db.add = MagicMock()
 
     past_date = date.today() - timedelta(days=1)
     with pytest.raises(ValidationError) as exc_info:
@@ -207,6 +211,7 @@ async def test_duplicate_active_farmer_booking_rejected():
     )
 
     db = AsyncMock()
+    db.add = MagicMock()
     wh_res = MagicMock()
     wh_res.scalar_one_or_none.return_value = wh
     dup_res = MagicMock()
@@ -240,6 +245,7 @@ async def test_booking_increments_warehouse_current_load(mock_audit, mock_notify
     wh = _make_warehouse(wh_id=wh_id, total_kg=Decimal("100000"), current_kg=Decimal("20000"))
 
     db = AsyncMock()
+    db.add = MagicMock()
     wh_res = MagicMock()
     wh_res.scalar_one_or_none.return_value = wh
     dup_res = MagicMock()
@@ -263,10 +269,11 @@ async def test_booking_increments_warehouse_current_load(mock_audit, mock_notify
 
 
 # 7. Cancellation releases warehouse capacity
+@patch("app.services.region_scope.ensure_farmer_in_actor_region", new_callable=AsyncMock)
 @patch("app.services.notification_service.notify_roles", new_callable=AsyncMock)
 @patch("app.services.notification_service.notify_user", new_callable=AsyncMock)
 @patch("app.services.audit_service.record", new_callable=AsyncMock)
-async def test_cancellation_releases_warehouse_capacity(mock_audit, mock_notify_user, mock_notify_roles):
+async def test_cancellation_releases_warehouse_capacity(mock_audit, mock_notify_user, mock_notify_roles, mock_region):
     wh_id = uuid.uuid4()
     actor = _make_user(role=UserRole.MANAGER)
     wh = _make_warehouse(wh_id=wh_id, current_kg=Decimal("50000"))
@@ -281,6 +288,7 @@ async def test_cancellation_releases_warehouse_capacity(mock_audit, mock_notify_
     )
 
     db = AsyncMock()
+    db.add = MagicMock()
     b_res = MagicMock()
     b_res.scalar_one_or_none.return_value = booking
     wh_res = MagicMock()
@@ -305,6 +313,7 @@ async def test_warehouse_slot_id_remains_null(mock_audit, mock_notify_user, mock
     wh = _make_warehouse(wh_id=wh_id)
 
     db = AsyncMock()
+    db.add = MagicMock()
     wh_res = MagicMock()
     wh_res.scalar_one_or_none.return_value = wh
     dup_res = MagicMock()
@@ -347,6 +356,7 @@ async def test_optional_explicit_manager_slot_booking(mock_audit, mock_notify_us
     )
 
     db = AsyncMock()
+    db.add = MagicMock()
     wh_res = MagicMock()
     wh_res.scalar_one_or_none.return_value = wh
     slot_res = MagicMock()

@@ -93,9 +93,11 @@ class BankChangeRequest(Base, UUIDPKMixin):
     farmer_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id"), nullable=False, index=True
     )
+    account_holder_name: Mapped[str | None] = mapped_column(String(150), nullable=True)
     bank_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    account_number: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    account_number: Mapped[str | None] = mapped_column(Text, nullable=True)
     ifsc_code: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    branch_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
     upi_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     status: Mapped[BankRequestStatus] = mapped_column(
         SAEnum(

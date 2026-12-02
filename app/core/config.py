@@ -94,13 +94,16 @@ class Settings(BaseSettings):
         return v
 
     # ── Rate limiting ────────────────────────────────────────────────
-    RATE_LIMIT_ENABLED: bool = False
+    RATE_LIMIT_ENABLED: bool = True
     RATE_LIMIT_GLOBAL_PER_15MIN: int = 900
-    RATE_LIMIT_AUTH_PER_15MIN: int = 2000
-    RATE_LIMIT_OTP_PER_MIN: int = 300
-    RATE_LIMIT_WRITE_PER_5MIN: int = 3000
-    RATE_LIMIT_UPLOAD_PER_15MIN: int = 1000
-    RATE_LIMIT_ADMIN_PER_5MIN: int = 10000
+    RATE_LIMIT_AUTH_PER_15MIN: int = 60
+    RATE_LIMIT_OTP_PER_MIN: int = 5
+    RATE_LIMIT_WRITE_PER_5MIN: int = 60
+    RATE_LIMIT_UPLOAD_PER_15MIN: int = 20
+    RATE_LIMIT_ADMIN_PER_5MIN: int = 120
+
+    # ── Sensitive PII encryption ─────────────────────────────────────
+    SENSITIVE_ENCRYPTION_KEY: str = ""
 
     # ── OTP & SMS delivery ───────────────────────────────────────────
     OTP_ECHO_IN_RESPONSE: bool = False
@@ -135,7 +138,7 @@ class Settings(BaseSettings):
     WEATHER_CACHE_SECONDS: int = 900
 
     # ── Farmer mobile app ────────────────────────────────────────────
-    RATE_LIMIT_LOGIN_PER_MIN: int = 1000
+    RATE_LIMIT_LOGIN_PER_MIN: int = 15
     UPLOAD_MAX_AVATAR_MB: int = 2
 
     # ── Metrics (gap-fix #9) ─────────────────────────────────────────
@@ -191,6 +194,9 @@ class Settings(BaseSettings):
             problems.append(f"Unknown SMS_PROVIDER='{self.SMS_PROVIDER}' — expected msg91, twilio, or webhook")
         elif self.REQUIRE_REGISTRATION_OTP and not sms_provider:
             problems.append("REQUIRE_REGISTRATION_OTP is on but SMS_PROVIDER is not configured")
+
+        if not self.RATE_LIMIT_ENABLED:
+            problems.append("RATE_LIMIT_ENABLED is false — rate limiting must be enabled in production")
 
         if self.ACCESS_TOKEN_EXPIRE_MINUTES > 60:
             problems.append(

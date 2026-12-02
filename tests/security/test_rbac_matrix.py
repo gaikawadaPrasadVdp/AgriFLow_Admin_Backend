@@ -43,6 +43,7 @@ _ID = str(uuid.UUID(int=0))
 ENDPOINTS: list[tuple[str, str, set[str], dict | None]] = [
     # ── Public ────────────────────────────────────────────────────────
     ("GET", "/api/v1/public/market-rates", {ANON, *ALL_ROLES}, None),
+    ("GET", "/api/v1/public/market-rates/history", {ANON, *ALL_ROLES}, None),
     ("GET", "/api/v1/public/seeds", {ANON, *ALL_ROLES}, None),
     ("GET", "/api/v1/public/stats", {ANON, *ALL_ROLES}, None),
     (
@@ -256,6 +257,7 @@ ENDPOINTS: list[tuple[str, str, set[str], dict | None]] = [
         {"new_password": "brandnewpass123"},
     ),
     ("GET", "/api/v1/farmers/bank-change-requests", {SUPER_ADMIN}, None),
+    ("GET", f"/api/v1/farmers/{_ID}/bank-details", {SUPER_ADMIN}, None),
     (
         "PATCH",
         f"/api/v1/farmers/bank-change-requests/{_ID}",
@@ -274,6 +276,12 @@ ENDPOINTS: list[tuple[str, str, set[str], dict | None]] = [
         "/api/v1/market-rates",
         {SUPER_ADMIN},
         {"crop_type": "Rice", "grade": "A", "price_per_kg": "20", "effective_date": "2026-01-01"},
+    ),
+    (
+        "POST",
+        "/api/v1/market-rates/bulk",
+        {SUPER_ADMIN},
+        {"rates": [{"crop_type": "Rice", "grade": "A", "price_per_kg": "20", "effective_date": "2026-01-02"}]},
     ),
     # ── Farmer mobile app: farmer-only, staff tokens refused ──────────
     (
@@ -308,10 +316,12 @@ ENDPOINTS: list[tuple[str, str, set[str], dict | None]] = [
         {"crop_type": "Rice", "acres": "1", "sowing_date": "2026-06-01"},
     ),
     ("GET", "/api/v1/farmer/crops/visits", {FARMER}, None),
-    ("PATCH", f"/api/v1/farmer/crops/{_ID}", set(), {"status": "Growing"}),
-    ("PUT", f"/api/v1/farmer/crops/{_ID}", set(), {"status": "Growing"}),
-    ("DELETE", f"/api/v1/farmer/crops/{_ID}", set(), None),
+    ("PATCH", f"/api/v1/farmer/crops/{_ID}", {FARMER}, {"status": "Growing"}),
+    ("PUT", f"/api/v1/farmer/crops/{_ID}", {FARMER}, {"status": "Growing"}),
+    ("DELETE", f"/api/v1/farmer/crops/{_ID}", {FARMER}, None),
     ("GET", f"/api/v1/farmer/crops/{_ID}/inspections", {FARMER}, None),
+    ("GET", "/api/v1/farmer/grain-sales/yield-estimate?crop_type=Cotton&acres=5", {FARMER}, None),
+    ("GET", "/api/v1/farmer/market-rates/history", {FARMER}, None),
     ("POST", f"/api/v1/farmer/crops/{_ID}/scan", {FARMER}, None),
     ("GET", "/api/v1/farmer/warehouses", {FARMER}, None),
     ("GET", f"/api/v1/farmer/warehouses/{_ID}", {FARMER}, None),

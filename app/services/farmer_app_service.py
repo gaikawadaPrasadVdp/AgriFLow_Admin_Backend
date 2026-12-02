@@ -30,7 +30,7 @@ from app.models.ledger import Notification, Transaction
 from app.models.seed import Seed, SeedPurchase
 from app.models.user import FarmerProfile, User
 from app.models.warehouse import BookingSlot, Warehouse
-from app.services import market_rate_service, weather_service
+from app.services import farmer_service, market_rate_service, weather_service
 
 logger = get_logger(__name__)
 
@@ -148,6 +148,9 @@ async def dashboard(db: AsyncSession, *, farmer: User) -> dict:
     profile = (
         await db.execute(select(FarmerProfile).where(FarmerProfile.user_id == farmer.id))
     ).scalar_one_or_none()
+    if profile and not profile.farmer_code:
+        await farmer_service.ensure_farmer_code(db, profile)
+        await db.commit()
 
     since = datetime.now(timezone.utc) - timedelta(days=EARNINGS_WINDOW_DAYS)
     totals = (
@@ -217,6 +220,7 @@ async def dashboard(db: AsyncSession, *, farmer: User) -> dict:
 
     return {
         "farmer_id": farmer.id,
+        "farmer_code": profile.farmer_code if profile else None,
         "farmer_name": farmer.name,
         "farm_name": profile.farm_name if profile else None,
         "active_crops_count": len(crops),

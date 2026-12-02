@@ -9,11 +9,12 @@ dependency at the router layer) before anything happens — this is the
 one Edge Function in the legacy system that already did identity
 derivation right (Master Plan §1.1 / §1.5).
 """
+import json
 import uuid
 from datetime import date, timedelta
 from decimal import Decimal
 
-from sqlalchemy import String, cast, func, or_, select
+from sqlalchemy import String, cast, func, literal_column, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -242,6 +243,36 @@ async def get_dashboard(db: AsyncSession) -> dict:
     """
     month_start = date.today().replace(day=1)
     today = date.today()
+    window_start = today - timedelta(days=6)
+
+    login_grouped = (
+        select(
+            cast(func.date(AuditLog.created_at), String).label("day"),
+            func.count().label("cnt"),
+        )
+        .where(AuditLog.action == "user.login", func.date(AuditLog.created_at) >= window_start)
+        .group_by(func.date(AuditLog.created_at))
+        .subquery()
+    )
+    reg_grouped = (
+        select(
+            cast(func.date(User.created_at), String).label("day"),
+            func.count().label("cnt"),
+        )
+        .where(User.role == UserRole.FARMER, func.date(User.created_at) >= window_start)
+        .group_by(func.date(User.created_at))
+        .subquery()
+    )
+    crop_grouped = (
+        select(
+            Crop.crop_type.label("crop_type"),
+            func.count(Crop.id).label("cnt"),
+            func.coalesce(func.sum(Crop.acres), 0).label("acres"),
+        )
+        .where(Crop.deleted_at.is_(None))
+        .group_by(Crop.crop_type)
+        .subquery()
+    )
 
     row = (
         await db.execute(
@@ -321,53 +352,75 @@ async def get_dashboard(db: AsyncSession) -> dict:
                 .where(FarmVisit.scheduled_date == today)
                 .scalar_subquery()
                 .label("visits_today"),
+                select(
+                    func.coalesce(
+                        func.json_agg(func.json_build_object("day", login_grouped.c.day, "cnt", login_grouped.c.cnt)),
+                        literal_column("'[]'::json"),
+                    )
+                )
+                .select_from(login_grouped)
+                .scalar_subquery()
+                .label("login_rows"),
+                select(
+                    func.coalesce(
+                        func.json_agg(func.json_build_object("day", reg_grouped.c.day, "cnt", reg_grouped.c.cnt)),
+                        literal_column("'[]'::json"),
+                    )
+                )
+                .select_from(reg_grouped)
+                .scalar_subquery()
+                .label("reg_rows"),
+                select(
+                    func.coalesce(
+                        func.json_agg(
+                            func.json_build_object(
+                                "crop_type",
+                                crop_grouped.c.crop_type,
+                                "cnt",
+                                crop_grouped.c.cnt,
+                                "acres",
+                                crop_grouped.c.acres,
+                            )
+                        ),
+                        literal_column("'[]'::json"),
+                    )
+                )
+                .select_from(crop_grouped)
+                .scalar_subquery()
+                .label("crop_rows"),
             )
         )
     ).one()
 
-    window_start = today - timedelta(days=6)
-    login_rows = (
-        await db.execute(
-            select(func.date(AuditLog.created_at).label("day"), func.count())
-            .where(AuditLog.action == "user.login", func.date(AuditLog.created_at) >= window_start)
-            .group_by(func.date(AuditLog.created_at))
-        )
-    ).all()
-    reg_rows = (
-        await db.execute(
-            select(func.date(User.created_at).label("day"), func.count())
-            .where(User.role == UserRole.FARMER, func.date(User.created_at) >= window_start)
-            .group_by(func.date(User.created_at))
-        )
-    ).all()
-    logins_by_day = {day: cnt for day, cnt in login_rows}
-    regs_by_day = {day: cnt for day, cnt in reg_rows}
+    def _parse_json_list(raw):
+        if isinstance(raw, str):
+            return json.loads(raw)
+        return list(raw) if raw else []
+
+    logins_by_day = {item["day"]: int(item["cnt"]) for item in _parse_json_list(row.login_rows)}
+    regs_by_day = {item["day"]: int(item["cnt"]) for item in _parse_json_list(row.reg_rows)}
     activity_7d = [
         {
-            "date": (d := window_start + timedelta(days=offset)).isoformat(),
-            "label": d.strftime("%a"),
-            "logins": int(logins_by_day.get(d, 0)),
-            "registrations": int(regs_by_day.get(d, 0)),
+            "date": (day_iso := (window_start + timedelta(days=offset)).isoformat()),
+            "label": (window_start + timedelta(days=offset)).strftime("%a"),
+            "logins": int(logins_by_day.get(day_iso, 0)),
+            "registrations": int(regs_by_day.get(day_iso, 0)),
         }
         for offset in range(7)
     ]
 
-    crop_rows = (
-        await db.execute(
-            select(
-                Crop.crop_type,
-                func.count(Crop.id),
-                func.coalesce(func.sum(Crop.acres), 0),
-            )
-            .where(Crop.deleted_at.is_(None))
-            .group_by(Crop.crop_type)
-            .order_by(func.count(Crop.id).desc())
-        )
-    ).all()
-    crop_distribution = [
-        {"crop_type": crop_type, "count": int(cnt), "total_acres": float(acres)}
-        for crop_type, cnt, acres in crop_rows
-    ]
+    crop_distribution = sorted(
+        [
+            {
+                "crop_type": item["crop_type"],
+                "count": int(item["cnt"]),
+                "total_acres": float(item["acres"]),
+            }
+            for item in _parse_json_list(row.crop_rows)
+        ],
+        key=lambda x: x["count"],
+        reverse=True,
+    )
 
     return {
         "total_farmers": row.total_farmers,

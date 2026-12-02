@@ -87,6 +87,7 @@ async def create_booking(
     grain_type: str,
     quantity_kg: Decimal,
     grain_sale_id: uuid.UUID | None,
+    vehicle_number: str | None = None,
     notes: str | None,
 ) -> BookingSlot:
     if isinstance(booking_date, str):
@@ -100,6 +101,20 @@ async def create_booking(
 
     if quantity_kg <= Decimal("0"):
         raise ValidationError("quantity_kg must be greater than zero")
+
+    if grain_sale_id is not None:
+        from app.models.grain import GrainSale
+
+        owned_sale = (
+            await db.execute(
+                select(GrainSale.id).where(
+                    GrainSale.id == grain_sale_id,
+                    GrainSale.farmer_id == farmer.id,
+                )
+            )
+        ).scalar_one_or_none()
+        if owned_sale is None:
+            raise NotFoundError("Grain sale not found")
 
     # 1. Lock the warehouse row — critical section for concurrency.
     wh_res = await db.execute(
@@ -173,6 +188,8 @@ async def create_booking(
     if dup.scalar_one_or_none() is not None:
         raise ConflictError("You already have an active booking for this warehouse on this date")
 
+    normalized_vehicle = vehicle_number.strip().upper() if vehicle_number and vehicle_number.strip() else None
+
     # 4. Create booking linked to the physical warehouse (and optional manager slot if provided).
     booking = BookingSlot(
         farmer_id=farmer.id,
@@ -181,6 +198,7 @@ async def create_booking(
         warehouse_slot_id=warehouse_slot_id,
         booking_date=booking_date,
         delivery_address=delivery_address,
+        vehicle_number=normalized_vehicle,
         grain_type=grain_type,
         quantity_kg=quantity_kg,
         status=BookingStatus.PENDING,
@@ -315,6 +333,8 @@ async def update_booking_status(
                 f"Farmers cannot cancel a booking once it is {booking.status.value}",
                 details={"from": booking.status.value, "to": BookingStatus.CANCELLED.value},
             )
+    else:
+        await region_scope.ensure_farmer_in_actor_region(db, actor=actor, farmer_id=booking.farmer_id)
 
     allowed_next = _VALID_TRANSITIONS.get(booking.status, set())
     if new_status not in allowed_next:
@@ -620,6 +640,8 @@ async def delete_slot(db: AsyncSession, *, actor: User, slot_id: uuid.UUID) -> N
 async def add_inventory(
     db: AsyncSession, *, actor: User, warehouse_id: uuid.UUID, grain_type: str, quantity_kg: Decimal
 ) -> WarehouseInventory:
+    if quantity_kg <= Decimal("0"):
+        raise ValidationError("quantity_kg must be greater than zero")
     result = await db.execute(
         select(Warehouse).where(Warehouse.id == warehouse_id).with_for_update()
     )

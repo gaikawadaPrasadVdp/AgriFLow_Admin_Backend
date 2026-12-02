@@ -29,6 +29,12 @@ async def test_grain_sale_cannot_skip_approval_to_paid(db_session, active_farmer
 async def test_grain_sale_cannot_be_reviewed_twice(db_session, active_farmer, super_admin):
     from app.models.enums import BookingStatus
     from app.models.warehouse import BookingSlot, Warehouse
+    from app.services import market_rate_service
+
+    await market_rate_service.set_rate(
+        db_session, admin=super_admin, crop_type="Rice", grade=GrainGrade.A,
+        price_per_kg=Decimal("25.00"), effective_date=date.today(),
+    )
 
     sale = await grain_sale_service.create_grain_sale(
         db_session, farmer=active_farmer, grain_type="Rice", grade=GrainGrade.A,

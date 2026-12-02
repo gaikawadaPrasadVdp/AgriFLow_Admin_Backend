@@ -63,7 +63,7 @@ async def refresh(body: RefreshRequest, db: Annotated[AsyncSession, Depends(get_
 
 @router.post("/logout", response_model=MessageResponse)
 async def logout(user: CurrentUser, db: Annotated[AsyncSession, Depends(get_db)]):
-    await auth_service.revoke_all_sessions(db, user_id=user.id)
+    await auth_service.logout_user(db, user=user)
     return MessageResponse(message="Logged out")
 
 

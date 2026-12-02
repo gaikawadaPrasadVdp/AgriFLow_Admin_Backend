@@ -10,9 +10,9 @@ column is kept during that migration and can be dropped once cutover is
 verified complete.
 """
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, Numeric, String, Text
+from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Index, Integer, Numeric, String, Text
 from sqlalchemy import Enum as SAEnum
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -83,17 +83,26 @@ class FarmerProfile(Base, UUIDPKMixin, TimestampMixin):
     user_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), unique=True, nullable=False
     )
+    farmer_code: Mapped[str | None] = mapped_column(String(24), unique=True, nullable=True, index=True)
+    alternate_phone: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    gender: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    date_of_birth: Mapped[date | None] = mapped_column(Date, nullable=True)
+    aadhaar_number: Mapped[str | None] = mapped_column(Text, nullable=True)
     address: Mapped[str | None] = mapped_column(Text, nullable=True)
     farm_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
     village: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    mandal: Mapped[str | None] = mapped_column(String(100), nullable=True)
     district: Mapped[str | None] = mapped_column(String(100), nullable=True)
     state: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    pincode: Mapped[str | None] = mapped_column(String(10), nullable=True)
     acres_of_land: Mapped[float] = mapped_column(Numeric(10, 2), default=0)
     crop_address: Mapped[str | None] = mapped_column(Text, nullable=True)
 
+    account_holder_name: Mapped[str | None] = mapped_column(String(150), nullable=True)
     bank_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    account_number: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    account_number: Mapped[str | None] = mapped_column(Text, nullable=True)
     ifsc_code: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    branch_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
     upi_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     bank_status: Mapped[BankStatus] = mapped_column(
         SAEnum(BankStatus, name="bank_status", native_enum=False, values_callable=lambda e: [i.value for i in e]),

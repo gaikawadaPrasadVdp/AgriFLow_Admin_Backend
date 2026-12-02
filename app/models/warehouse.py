@@ -112,6 +112,7 @@ class BookingSlot(Base, UUIDPKMixin, CreatedAtOnlyMixin):
     )
     booking_date: Mapped[date] = mapped_column(Date, nullable=False)
     delivery_address: Mapped[str] = mapped_column(Text, nullable=False)
+    vehicle_number: Mapped[str | None] = mapped_column(String(30), nullable=True)
     grain_type: Mapped[str] = mapped_column(String(80), nullable=False)
     quantity_kg: Mapped[float] = mapped_column(Numeric(14, 2), nullable=False)
     status: Mapped[BookingStatus] = mapped_column(

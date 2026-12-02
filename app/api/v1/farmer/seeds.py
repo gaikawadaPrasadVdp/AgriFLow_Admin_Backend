@@ -116,9 +116,17 @@ async def purchase_history(
     total = (
         await db.execute(select(func.count()).select_from(base.with_only_columns(SeedPurchase.id).subquery()))
     ).scalar_one()
+    sort_columns = {
+        "created_at": SeedPurchase.created_at,
+        "quantity_kg": SeedPurchase.quantity_kg,
+        "total_amount": SeedPurchase.total_amount,
+        "payment_status": SeedPurchase.payment_status,
+    }
+    sort_col = sort_columns.get((params.sort or "created_at").lower(), SeedPurchase.created_at)
+    order_expr = sort_col.asc() if (params.order or "").lower() == "asc" else sort_col.desc()
     rows = (
         await db.execute(
-            base.order_by(SeedPurchase.created_at.desc())
+            base.order_by(order_expr, SeedPurchase.created_at.desc())
             .offset((params.page - 1) * params.page_size)
             .limit(params.page_size)
         )

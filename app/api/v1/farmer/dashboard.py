@@ -1,11 +1,12 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.farmer._mappers import rate_out
 from app.core.database import get_db
 from app.core.dependencies import require_farmer
+from app.models.enums import GrainGrade
 from app.models.user import User
 from app.schemas import farmer_app as s
 from app.schemas.common import SuccessResponse
@@ -31,3 +32,15 @@ async def market_rates(
 ):
     rates = await market_rate_service.current_rates_with_change(db)
     return SuccessResponse(data=[rate_out(r) for r in rates])
+
+
+@router.get("/market-rates/history", response_model=SuccessResponse[list[s.MarketRateHistoryPoint]])
+async def market_rate_history(
+    _: Annotated[User, Depends(require_farmer("market_rate.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    crop_type: str | None = Query(None),
+    grade: GrainGrade | None = Query(None),
+    days: int = Query(90, ge=1, le=365),
+):
+    rows = await market_rate_service.list_rate_history(db, crop_type=crop_type, grade=grade, days=days)
+    return SuccessResponse(data=[s.MarketRateHistoryPoint(**r) for r in rows])

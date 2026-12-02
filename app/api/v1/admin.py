@@ -16,6 +16,7 @@ from app.schemas.admin import (
     ManagerPublic,
     ManagerStatusUpdate,
     ManagerUpdate,
+    MarketRateBulkCreate,
     MarketRateCreate,
     MarketRatePublic,
     MonthlyReportResponse,
@@ -143,6 +144,18 @@ async def set_market_rate(
         price_per_kg=body.price_per_kg, effective_date=body.effective_date, variety=body.variety,
     )
     return SuccessResponse(data=MarketRatePublic.model_validate(rate))
+
+
+@market_rates_router.post("/bulk", response_model=SuccessResponse[list[MarketRatePublic]], status_code=201)
+async def set_market_rates_bulk(
+    body: MarketRateBulkCreate,
+    admin: Annotated[object, Depends(require_permission("market_rate.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    rates = await market_rate_service.set_rates_bulk(
+        db, admin=admin, items=[r.model_dump() for r in body.rates]
+    )
+    return SuccessResponse(data=[MarketRatePublic.model_validate(r) for r in rates])
 
 
 @market_rates_router.get("", response_model=SuccessResponse[list[MarketRatePublic]])

@@ -28,7 +28,7 @@ from app.models.ledger import Transaction
 from app.models.seed import SeedPurchase
 from app.models.user import User
 from app.schemas.common import PageParams
-from app.services import audit_service, notification_service
+from app.services import audit_service, notification_service, region_scope
 
 
 async def list_transactions_for_actor(
@@ -69,6 +69,10 @@ async def list_transactions_for_actor(
 
     query = select(Transaction).where(*filters)
     count_query = select(func.count()).select_from(Transaction).where(*filters)
+    if actor.role.value != "farmer":
+        query, count_query = await region_scope.apply_farmer_id_region_scope(
+            db, query, count_query, actor=actor, farmer_id_col=Transaction.farmer_id
+        )
 
     sort_columns = {
         "created_at": Transaction.created_at,
@@ -99,6 +103,7 @@ async def mark_transaction_paid(
     txn = result.scalar_one_or_none()
     if txn is None:
         raise NotFoundError("Transaction not found")
+    await region_scope.ensure_farmer_in_actor_region(db, actor=actor, farmer_id=txn.farmer_id)
     if txn.status == TransactionStatus.COMPLETED:
         raise ConflictError("This transaction has already been completed")
     if txn.status == TransactionStatus.FAILED:
@@ -112,11 +117,22 @@ async def mark_transaction_paid(
         txn.description = description
 
     if txn.reference_type == TransactionReferenceType.SEED_PURCHASE and txn.reference_id:
-        await db.execute(
-            SeedPurchase.__table__.update()
-            .where(SeedPurchase.id == txn.reference_id)
-            .values(payment_status=PaymentStatus.PAID)
-        )
+        from app.models.seed import Seed
+
+        purchase = (
+            await db.execute(
+                select(SeedPurchase).where(SeedPurchase.id == txn.reference_id).with_for_update()
+            )
+        ).scalar_one_or_none()
+        if purchase is not None and purchase.payment_status == PaymentStatus.PENDING:
+            purchase.payment_status = PaymentStatus.PAID
+            seed = (
+                await db.execute(select(Seed).where(Seed.id == purchase.seed_id).with_for_update())
+            ).scalar_one_or_none()
+            if seed is not None:
+                seed.on_hold_kg = max(
+                    Decimal("0"), Decimal(seed.on_hold_kg or 0) - Decimal(purchase.quantity_kg)
+                )
 
     await notification_service.notify_user(
         db,
@@ -167,6 +183,7 @@ async def create_manual_transaction(
     ).scalar_one_or_none()
     if farmer is None:
         raise NotFoundError("Farmer not found")
+    await region_scope.ensure_farmer_in_actor_region(db, actor=actor, farmer_id=farmer.id)
 
     cleaned_description = description.strip() if description and description.strip() else None
     invoice_number = _generate_bill_invoice_number()

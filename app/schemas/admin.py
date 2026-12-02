@@ -49,11 +49,27 @@ class MarketRateCreate(BaseModel):
     effective_date: date
 
 
+class MarketRateBulkCreate(BaseModel):
+    rates: list[MarketRateCreate] = Field(min_length=1, max_length=50)
+
+
 class MarketRatePublic(ORMBase):
     id: uuid.UUID
     crop_type: str
     grade: GrainGrade
+    variety: str | None = None
     price_per_kg: Decimal
+    change_percentage: Decimal | None = None
+    effective_date: date
+
+
+class MarketRateHistoryPublic(ORMBase):
+    id: uuid.UUID
+    crop_type: str
+    grade: GrainGrade
+    variety: str | None = None
+    price_per_kg: Decimal
+    price_per_qtl: Decimal
     effective_date: date
 
 

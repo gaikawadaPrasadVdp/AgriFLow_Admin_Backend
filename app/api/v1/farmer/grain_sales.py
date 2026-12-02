@@ -1,7 +1,8 @@
 import uuid
+from decimal import Decimal
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -9,12 +10,12 @@ from sqlalchemy.orm import aliased
 from app.api.v1.farmer._mappers import booking_out, offer_out, paginated
 from app.core.database import get_db
 from app.core.dependencies import Pagination, require_farmer
-from app.models.enums import BookingStatus
+from app.models.enums import BookingStatus, GrainGrade
 from app.models.user import User
 from app.models.warehouse import BookingSlot, Warehouse, WarehouseSlot
 from app.schemas import farmer_app as s
 from app.schemas.common import MessageResponse, PaginatedResponse, SuccessResponse
-from app.services import booking_service, grain_sale_service
+from app.services import booking_service, grain_sale_service, market_rate_service
 
 router = APIRouter(prefix="/grain-sales", tags=["farmer · grain sales"])
 
@@ -35,6 +36,7 @@ async def book_slot(
         grain_type=body.grain_type,
         quantity_kg=body.quantity_kg,
         grain_sale_id=body.grain_sale_id,
+        vehicle_number=body.vehicle_number,
         notes=body.notes,
     )
     return SuccessResponse(
@@ -120,6 +122,18 @@ async def get_offer(
 ):
     sale = await grain_sale_service.get_own_grain_sale(db, farmer=farmer, sale_id=sale_id)
     return SuccessResponse(data=offer_out(sale))
+
+
+@router.get("/yield-estimate", response_model=SuccessResponse[s.YieldEstimateOut])
+async def yield_estimate(
+    _: Annotated[User, Depends(require_farmer("grain_sale.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    crop_type: str = Query(..., min_length=2, max_length=80),
+    acres: Decimal = Query(..., gt=0, le=10000),
+    grade: GrainGrade = Query(GrainGrade.A),
+):
+    est = await market_rate_service.estimate_yield(db, crop_type=crop_type, acres=acres, grade=grade)
+    return SuccessResponse(data=s.YieldEstimateOut(**est))
 
 
 @router.delete("/offers/{sale_id}", response_model=MessageResponse)

@@ -10,7 +10,6 @@ from app.api.v1.farmer._mappers import crop_out, visit_out
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.dependencies import require_farmer
-from app.core.exceptions import ForbiddenError
 from app.integrations import storage
 from app.models.crop import Crop
 from app.models.user import User
@@ -81,7 +80,9 @@ async def update_crop(
     farmer: Annotated[User, Depends(require_farmer("crop.create"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    raise ForbiddenError("Editing crops is restricted. Once added, crop records are permanent.")
+    updates = body.model_dump(exclude_unset=True)
+    crop = await crop_service.update_own_crop(db, farmer=farmer, crop_id=crop_id, updates=updates)
+    return SuccessResponse(data=crop_out(crop), message="Crop updated")
 
 
 @router.delete("/{crop_id}", response_model=MessageResponse)
@@ -90,8 +91,11 @@ async def delete_crop(
     farmer: Annotated[User, Depends(require_farmer("crop.create"))],
     db: Annotated[AsyncSession, Depends(get_db)],
     body: s.CropDeleteIn | None = None,
+    reason: str | None = Query(None, min_length=3, max_length=500),
 ):
-    raise ForbiddenError("Deleting crops is restricted. Once added, crop records are permanent.")
+    close_reason = body.reason if body else reason
+    await crop_service.delete_own_crop(db, farmer=farmer, crop_id=crop_id, reason=close_reason)
+    return MessageResponse(message="Crop closed and archived")
 
 
 @router.get("/{crop_id}/inspections", response_model=SuccessResponse[list[s.VisitOut]])

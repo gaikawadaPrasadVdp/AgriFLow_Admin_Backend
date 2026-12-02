@@ -57,7 +57,15 @@ async def register_farmer(db: AsyncSession, *, name: str, phone: str, email: str
     db.add(user)
     await db.flush()
 
-    db.add(FarmerProfile(user_id=user.id, acres_of_land=Decimal("0")))
+    from app.services import farmer_service
+
+    db.add(
+        FarmerProfile(
+            user_id=user.id,
+            farmer_code=await farmer_service.generate_farmer_code(db),
+            acres_of_land=Decimal("0"),
+        )
+    )
     await notification_service.notify_roles(
         db,
         roles=[UserRole.MANAGER, UserRole.SUPER_ADMIN],
@@ -145,6 +153,9 @@ async def rotate_refresh_token(db: AsyncSession, *, refresh_token: str) -> tuple
     user = await db.get(User, stored.user_id)
     if user is None:
         raise UnauthorizedError("User no longer exists")
+    if user.status in (UserStatus.SUSPENDED, UserStatus.REJECTED):
+        await revoke_all_sessions(db, user_id=user.id)
+        raise ForbiddenError("Account is not active")
 
     new_access, new_refresh, expires_in = await issue_token_pair(db, user=user)
     stored.revoked = True
@@ -156,6 +167,14 @@ async def rotate_refresh_token(db: AsyncSession, *, refresh_token: str) -> tuple
 async def revoke_all_sessions(db: AsyncSession, *, user_id: uuid.UUID) -> None:
     await db.execute(
         RefreshToken.__table__.update().where(RefreshToken.user_id == user_id).values(revoked=True)
+    )
+    await db.flush()
+
+
+async def logout_user(db: AsyncSession, *, user: User) -> None:
+    await revoke_all_sessions(db, user_id=user.id)
+    await audit_service.record(
+        db, actor_id=user.id, action="user.logout", entity_type="user", entity_id=user.id
     )
     await db.flush()
 

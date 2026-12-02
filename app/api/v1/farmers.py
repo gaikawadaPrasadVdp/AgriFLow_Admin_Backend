@@ -16,6 +16,7 @@ from app.schemas.farmer import (
     FarmerAdminUpdateRequest,
     FarmerAdminView,
     FarmerApprovalRequest,
+    FarmerBankDetailsReveal,
     FarmerCreateRequest,
     FarmerDashboardResponse,
     FarmerDocumentView,
@@ -186,6 +187,16 @@ async def upload_farmer_document(
         ),
         message="Document uploaded",
     )
+
+
+@router.get("/{farmer_id}/bank-details", response_model=SuccessResponse[FarmerBankDetailsReveal])
+async def reveal_farmer_bank_details(
+    farmer_id: uuid.UUID,
+    actor: Annotated[object, Depends(require_permission("bank_change.review"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    data = await farmer_service.get_decrypted_bank_details(db, actor=actor, farmer_id=farmer_id)
+    return SuccessResponse(data=FarmerBankDetailsReveal(**data))
 
 
 @router.patch("/{farmer_id}", response_model=SuccessResponse[FarmerAdminView])

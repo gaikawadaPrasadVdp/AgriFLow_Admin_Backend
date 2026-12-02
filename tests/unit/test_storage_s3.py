@@ -95,7 +95,7 @@ async def test_public_base_url_is_used_instead_of_signing_when_configured(s3_set
     monkeypatch.setattr(storage, "_s3_client", lambda: _Stub())
 
     result = await storage.upload_bytes(
-        bucket_key="seeds", file_name="seed.png", content_type="image/png", data=b"png"
+        bucket_key="seeds", file_name="seed.png", content_type="image/png", data=b"\x89PNG\r\n\x1a\npng"
     )
     assert result["public_url"] == f"https://cdn.example.com/{result['object_path']}"
 

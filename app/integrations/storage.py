@@ -111,7 +111,25 @@ def _safe_extension(file_name: str) -> str:
     return ext
 
 
-async def create_presigned_upload(*, bucket_key: str, file_name: str, content_type: str, size_bytes: int) -> dict:
+def _validate_magic_bytes(content_type: str, data: bytes) -> None:
+    if content_type == "image/jpeg" and not data.startswith(b"\xff\xd8"):
+        raise ValidationError("File contents do not match image/jpeg")
+    if content_type == "image/png" and not data.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise ValidationError("File contents do not match image/png")
+    if content_type == "image/webp" and not (data.startswith(b"RIFF") and data[8:12] == b"WEBP"):
+        raise ValidationError("File contents do not match image/webp")
+    if content_type == "application/pdf" and not data.startswith(b"%PDF-"):
+        raise ValidationError("File contents do not match application/pdf")
+
+
+async def create_presigned_upload(
+    *,
+    bucket_key: str,
+    file_name: str,
+    content_type: str,
+    size_bytes: int,
+    owner_prefix: str | None = None,
+) -> dict:
     if bucket_key not in BUCKET_MAP:
         raise ValidationError(f"Unknown bucket '{bucket_key}'")
     if content_type not in ALLOWED_CONTENT_TYPES:
@@ -122,7 +140,8 @@ async def create_presigned_upload(*, bucket_key: str, file_name: str, content_ty
 
     ext = _safe_extension(file_name)
     bucket = BUCKET_MAP[bucket_key]
-    object_name = f"{uuid.uuid4()}.{ext}"
+    prefix = f"{owner_prefix.strip('/')}/" if owner_prefix and owner_prefix.strip("/") else ""
+    object_name = f"{prefix}{uuid.uuid4()}.{ext}"
     object_path = f"{bucket}/{object_name}"
 
     if settings.STORAGE_PROVIDER == "s3":
@@ -182,6 +201,7 @@ async def upload_bytes(
         raise ValidationError(f"File exceeds the {limit_mb} MB limit")
     if not data:
         raise ValidationError("File is empty")
+    _validate_magic_bytes(content_type, data)
 
     ext = _safe_extension(file_name)
     bucket = BUCKET_MAP[bucket_key]

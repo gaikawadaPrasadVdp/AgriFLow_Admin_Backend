@@ -441,12 +441,22 @@ async def get_own_active_crop(db: AsyncSession, *, farmer: User, crop_id: uuid.U
 
 
 async def update_own_crop(db: AsyncSession, *, farmer: User, crop_id: uuid.UUID, updates: dict) -> Crop:
+    from app.models.enums import CropStatus
+
     crop = await get_own_active_crop(db, farmer=farmer, crop_id=crop_id)
     has_comment = "farmer_comment" in updates
     farmer_comment = updates.pop("farmer_comment", None)
     if has_comment:
         # farmer_comment=None means "clear it" (empty string was coerced to None by validator)
         crop.farmer_comment = farmer_comment
+    if "lifecycle_status" in updates:
+        raw_life = updates.pop("lifecycle_status")
+        if raw_life is not None:
+            crop.status = raw_life if isinstance(raw_life, CropStatus) else CropStatus(str(raw_life).lower())
+    if "stage" in updates and updates["stage"] is not None:
+        crop.stage = updates.pop("stage")
+    elif "status" in updates and updates["status"] is not None:
+        crop.stage = updates.pop("status")
     if "acres" in updates:
         total_land = await _get_total_landholding(db, farmer.id)
         new_acres = float(updates["acres"])

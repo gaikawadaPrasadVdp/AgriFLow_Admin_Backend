@@ -29,6 +29,27 @@ PUBLIC_STAT_ACTIONS = (
 )
 
 
+_SENSITIVE_AUDIT_KEYS = frozenset({
+    "password", "password_hash", "otp", "jwt", "token", "access_token",
+    "refresh_token", "account_number", "ifsc_code", "upi_id", "secret",
+    "aadhaar_number", "aadhaar",
+})
+
+
+def _sanitize_audit_dict(payload: dict | None) -> dict | None:
+    if payload is None:
+        return None
+    sanitized: dict = {}
+    for k, v in payload.items():
+        if str(k).lower() in _SENSITIVE_AUDIT_KEYS:
+            sanitized[k] = "[REDACTED]"
+        elif isinstance(v, dict):
+            sanitized[k] = _sanitize_audit_dict(v)
+        else:
+            sanitized[k] = v
+    return sanitized
+
+
 async def record(
     db: AsyncSession,
     *,
@@ -48,8 +69,8 @@ async def record(
         action=action,
         entity_type=entity_type,
         entity_id=entity_id,
-        old_value=old_value,
-        new_value=new_value,
+        old_value=_sanitize_audit_dict(old_value),
+        new_value=_sanitize_audit_dict(new_value),
         details=details,
         ip_address=ip_address,
         user_agent=user_agent,

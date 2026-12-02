@@ -104,7 +104,9 @@ async def create_grain_sale(
     if crop_id is not None:
         from app.models.crop import Crop
 
-        owned = await db.execute(select(Crop.id).where(Crop.id == crop_id, Crop.farmer_id == farmer.id))
+        owned = await db.execute(
+            select(Crop.id).where(Crop.id == crop_id, Crop.farmer_id == farmer.id, Crop.deleted_at.is_(None))
+        )
         if owned.scalar_one_or_none() is None:
             raise NotFoundError("Crop not found")
 
@@ -186,12 +188,19 @@ async def review_grain_sale(
     rejection_reason: str | None,
     approve: bool,
 ) -> GrainSale:
+    from app.core.exceptions import ConflictError
+    from app.models.enums import BookingStatus
+    from app.models.warehouse import Warehouse, WarehouseInventory
+
     # Lock the grain sale row for the duration of the review.
     result = await db.execute(select(GrainSale).where(GrainSale.id == sale_id).with_for_update())
     sale = result.scalar_one_or_none()
     if sale is None:
         raise NotFoundError("Grain sale not found")
+    await region_scope.ensure_farmer_in_actor_region(db, actor=manager, farmer_id=sale.farmer_id)
 
+    old_status = sale.status
+    prior_good_kg = Decimal(sale.good_material_kg or 0)
     target_status = GrainSaleStatus.APPROVED if approve else GrainSaleStatus.REJECTED
     allowed = _VALID_TRANSITIONS.get(sale.status, set())
     if target_status not in allowed:
@@ -212,30 +221,59 @@ async def review_grain_sale(
             },
         )
 
-    resolved_booking_id: uuid.UUID | None = booking_slot_id
-    if resolved_booking_id is not None:
-        booking = await db.get(BookingSlot, resolved_booking_id)
+    booking: BookingSlot | None = None
+    if booking_slot_id is not None:
+        booking = (
+            await db.execute(select(BookingSlot).where(BookingSlot.id == booking_slot_id).with_for_update())
+        ).scalar_one_or_none()
         if booking is None:
             raise NotFoundError("Booking slot not found")
     else:
-        linked_booking = (
-            await db.execute(select(BookingSlot).where(BookingSlot.grain_sale_id == sale.id).limit(1))
+        booking = (
+            await db.execute(
+                select(BookingSlot).where(BookingSlot.grain_sale_id == sale.id).with_for_update().limit(1)
+            )
         ).scalar_one_or_none()
-        if linked_booking is not None:
-            resolved_booking_id = linked_booking.id
 
-    # Record the quality inspection when linked to a delivery booking slot
+    resolved_booking_id: uuid.UUID | None = booking.id if booking is not None else None
+    if booking is not None:
+        if booking.farmer_id != sale.farmer_id:
+            raise ValidationError("Booking does not belong to this farmer")
+        if booking.grain_sale_id is not None and booking.grain_sale_id != sale.id:
+            raise ConflictError("Booking is already linked to a different grain sale")
+        if booking.status == BookingStatus.CANCELLED:
+            raise InvalidStateTransitionError(
+                "Cannot review a grain sale against a cancelled booking",
+                details={"booking_status": booking.status.value},
+            )
+        if booking.grain_sale_id is None:
+            booking.grain_sale_id = sale.id
+
+    # Record or update the quality inspection when linked to a delivery booking slot
     # (`crop_inspections.booking_slot_id` is NOT NULL in the database schema).
     if resolved_booking_id is not None:
-        inspection = CropInspection(
-            booking_slot_id=resolved_booking_id,
-            grain_sale_id=sale.id,
-            inspector_id=manager.id,
-            good_quantity_kg=good_quantity_kg,
-            bad_quantity_kg=bad_quantity_kg,
-            rejection_reason=rejection_reason,
-        )
-        db.add(inspection)
+        existing_insp = (
+            await db.execute(
+                select(CropInspection).where(CropInspection.booking_slot_id == resolved_booking_id)
+            )
+        ).scalar_one_or_none()
+        if existing_insp is not None:
+            if old_status == GrainSaleStatus.PENDING and existing_insp.grain_sale_id != sale.id:
+                raise ConflictError("This booking has already been inspected")
+            existing_insp.good_quantity_kg = good_quantity_kg
+            existing_insp.bad_quantity_kg = bad_quantity_kg
+            existing_insp.rejection_reason = rejection_reason
+        else:
+            db.add(
+                CropInspection(
+                    booking_slot_id=resolved_booking_id,
+                    grain_sale_id=sale.id,
+                    inspector_id=manager.id,
+                    good_quantity_kg=good_quantity_kg,
+                    bad_quantity_kg=bad_quantity_kg,
+                    rejection_reason=rejection_reason,
+                )
+            )
 
     sale.wastage_kg = bad_quantity_kg
     sale.good_material_kg = good_quantity_kg
@@ -248,8 +286,31 @@ async def review_grain_sale(
         price_per_kg = await market_rate_service.resolve_price_per_kg(
             db, crop_type=sale.grain_type, grade=sale.grade
         )
+        if price_per_kg <= 0:
+            raise ValidationError(
+                f"No active market rate configured for {sale.grain_type} (Grade {sale.grade.value})"
+            )
         sale.price_per_kg = price_per_kg
         sale.total_amount = (price_per_kg * good_quantity_kg).quantize(Decimal("0.01"))
+    elif old_status == GrainSaleStatus.RECEIVED and booking is not None and prior_good_kg > 0:
+        # Roll back warehouse inventory & load that inspect_booking credited.
+        inv = (
+            await db.execute(
+                select(WarehouseInventory)
+                .where(
+                    WarehouseInventory.warehouse_id == booking.warehouse_id,
+                    WarehouseInventory.grain_type == sale.grain_type,
+                )
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+        if inv is not None:
+            inv.quantity_kg = max(Decimal("0"), Decimal(inv.quantity_kg or 0) - prior_good_kg)
+        wh = (
+            await db.execute(select(Warehouse).where(Warehouse.id == booking.warehouse_id).with_for_update())
+        ).scalar_one_or_none()
+        if wh is not None:
+            wh.current_load_kg = max(Decimal("0"), Decimal(wh.current_load_kg or 0) - prior_good_kg)
 
     await audit_service.record(
         db,
@@ -287,6 +348,7 @@ async def pay_grain_sale(db: AsyncSession, *, manager: User, sale_id: uuid.UUID,
     sale = result.scalar_one_or_none()
     if sale is None:
         raise NotFoundError("Grain sale not found")
+    await region_scope.ensure_farmer_in_actor_region(db, actor=manager, farmer_id=sale.farmer_id)
 
     allowed = _VALID_TRANSITIONS.get(sale.status, set())
     if GrainSaleStatus.PAID not in allowed:
@@ -294,6 +356,22 @@ async def pay_grain_sale(db: AsyncSession, *, manager: User, sale_id: uuid.UUID,
             f"Cannot pay a grain sale in status {sale.status.value}",
             details={"from": sale.status.value, "to": GrainSaleStatus.PAID.value},
         )
+    if Decimal(sale.total_amount or 0) <= 0:
+        raise ValidationError("Cannot pay a grain sale with zero or negative total_amount")
+
+    existing_txn = (
+        await db.execute(
+            select(Transaction.id).where(
+                Transaction.reference_type == TransactionReferenceType.GRAIN_SALE,
+                Transaction.reference_id == sale.id,
+                Transaction.status == TransactionStatus.COMPLETED,
+            )
+        )
+    ).scalar_one_or_none()
+    if existing_txn is not None:
+        from app.core.exceptions import ConflictError
+
+        raise ConflictError("Payment for this grain sale has already been recorded")
 
     sale.status = GrainSaleStatus.PAID
 
@@ -355,6 +433,7 @@ async def procure_grain(
     farmer = await db.get(UserModel, farmer_id)
     if farmer is None or farmer.role != UserRole.FARMER:
         raise NotFoundError("Farmer not found")
+    await region_scope.ensure_farmer_in_actor_region(db, actor=manager, farmer_id=farmer_id)
     if abs((good_material_kg + wastage_kg) - raw_material_kg) > Decimal("0.01"):
         raise ValidationError(
             "good_material_kg + wastage_kg must equal raw_material_kg",
@@ -423,6 +502,7 @@ async def inspect_booking(
     booking = result.scalar_one_or_none()
     if booking is None:
         raise NotFoundError("Booking not found")
+    await region_scope.ensure_farmer_in_actor_region(db, actor=inspector, farmer_id=booking.farmer_id)
     if booking.status != BookingStatus.DELIVERED:
         raise InvalidStateTransitionError(
             f"Inspection requires a delivered booking, but this one is {booking.status.value}",
@@ -550,6 +630,7 @@ async def update_yield(
     sale = result.scalar_one_or_none()
     if sale is None:
         raise NotFoundError("Grain sale not found")
+    await region_scope.ensure_farmer_in_actor_region(db, actor=manager, farmer_id=sale.farmer_id)
     if sale.status in (GrainSaleStatus.PAID, GrainSaleStatus.REJECTED):
         raise ConflictError(f"Cannot adjust the yield of a {sale.status.value} grain sale")
 

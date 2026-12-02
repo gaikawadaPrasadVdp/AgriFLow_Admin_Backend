@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.v1.farmer._mappers import paginated
 from app.core.database import get_db
 from app.core.dependencies import Pagination, require_farmer
-from app.models.enums import DocumentType
+from app.models.enums import DocumentType, TransactionDirection, TransactionReferenceType
 from app.models.user import User
 from app.schemas import farmer_app as s
 from app.schemas.common import PaginatedResponse, SuccessResponse
@@ -22,11 +22,19 @@ async def list_transactions(
     params: Pagination,
     farmer: Annotated[User, Depends(require_farmer("transaction.read"))],
     db: Annotated[AsyncSession, Depends(get_db)],
+    direction: TransactionDirection | None = Query(None, description="Filter by credit or debit"),
+    reference_type: TransactionReferenceType | None = Query(None, description="Filter by transaction source"),
     from_date: date | None = Query(None, description="Filter transactions starting from date (YYYY-MM-DD)"),
     to_date: date | None = Query(None, description="Filter transactions up to date (YYYY-MM-DD)"),
 ):
     txns, total = await ledger_service.list_transactions_for_actor(
-        db, actor=farmer, params=params, from_date=from_date, to_date=to_date
+        db,
+        actor=farmer,
+        params=params,
+        reference_type=reference_type.value if reference_type else None,
+        direction=direction.value if direction else None,
+        from_date=from_date,
+        to_date=to_date,
     )
     return paginated([s.TransactionOut.model_validate(t, from_attributes=True) for t in txns], total, params)
 

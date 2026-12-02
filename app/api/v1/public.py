@@ -1,14 +1,14 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import cache
 from app.core.config import settings
 from app.core.database import get_db
-from app.models.enums import NotificationType, UserRole
-from app.schemas.admin import MarketRatePublic, PublicStatsResponse
+from app.models.enums import GrainGrade, NotificationType, UserRole
+from app.schemas.admin import MarketRateHistoryPublic, MarketRatePublic, PublicStatsResponse
 from app.schemas.common import SuccessResponse
 from app.schemas.seed import SeedPublic
 from app.services import (
@@ -39,8 +39,19 @@ class PublicEnquiryRequest(BaseModel):
 
 @router.get("/market-rates", response_model=SuccessResponse[list[MarketRatePublic]])
 async def market_rates(db: Annotated[AsyncSession, Depends(get_db)]):
-    rates = await market_rate_service.list_current_rates(db)
+    rates = await market_rate_service.current_rates_with_change(db)
     return SuccessResponse(data=[MarketRatePublic.model_validate(r) for r in rates])
+
+
+@router.get("/market-rates/history", response_model=SuccessResponse[list[MarketRateHistoryPublic]])
+async def market_rate_history(
+    db: Annotated[AsyncSession, Depends(get_db)],
+    crop_type: str | None = Query(None),
+    grade: GrainGrade | None = Query(None),
+    days: int = Query(90, ge=1, le=365),
+):
+    rows = await market_rate_service.list_rate_history(db, crop_type=crop_type, grade=grade, days=days)
+    return SuccessResponse(data=[MarketRateHistoryPublic.model_validate(r) for r in rows])
 
 
 @router.get("/seeds", response_model=SuccessResponse[list[SeedPublic]])

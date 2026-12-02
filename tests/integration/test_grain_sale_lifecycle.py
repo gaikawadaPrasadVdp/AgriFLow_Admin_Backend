@@ -107,13 +107,14 @@ async def test_review_rejects_negative_or_unbalanced_quantities(db_session, acti
 
 
 async def test_procured_grain_sale_can_be_reviewed_and_rejected_without_booking_slot(db_session, active_farmer, super_admin):
+    crop_type = "CottonLifecycleTest"
     await market_rate_service.set_rate(
-        db_session, admin=super_admin, crop_type="Cotton", grade=GrainGrade.A,
+        db_session, admin=super_admin, crop_type=crop_type, grade=GrainGrade.A,
         price_per_kg=Decimal("49.00"), effective_date=date(2020, 1, 1),
     )
     sale = await grain_sale_service.procure_grain(
         db_session, manager=super_admin, farmer_id=active_farmer.id,
-        grain_type="Cotton", grade=GrainGrade.A,
+        grain_type=crop_type, grade=GrainGrade.A,
         raw_material_kg=Decimal("100"), good_material_kg=Decimal("92"), wastage_kg=Decimal("8"),
     )
     assert sale.status.value == "received"
@@ -127,7 +128,7 @@ async def test_procured_grain_sale_can_be_reviewed_and_rejected_without_booking_
 
     sale2 = await grain_sale_service.procure_grain(
         db_session, manager=super_admin, farmer_id=active_farmer.id,
-        grain_type="Cotton", grade=GrainGrade.A,
+        grain_type=crop_type, grade=GrainGrade.A,
         raw_material_kg=Decimal("100"), good_material_kg=Decimal("92"), wastage_kg=Decimal("8"),
     )
     approved = await grain_sale_service.review_grain_sale(

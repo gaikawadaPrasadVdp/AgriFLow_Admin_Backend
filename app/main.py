@@ -52,6 +52,12 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+app.add_middleware(RateLimitMiddleware)
+app.add_middleware(RequestIDMiddleware)
+if settings.METRICS_ENABLED:
+    app.add_middleware(MetricsMiddleware)
+# Register CORSMiddleware last so it is outermost and adds CORS headers to
+# 429/503 responses returned directly by RateLimitMiddleware.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins_list,
@@ -63,10 +69,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-app.add_middleware(RateLimitMiddleware)
-app.add_middleware(RequestIDMiddleware)
-if settings.METRICS_ENABLED:
-    app.add_middleware(MetricsMiddleware)
 
 register_exception_handlers(app)
 

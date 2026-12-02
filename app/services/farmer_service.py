@@ -5,12 +5,34 @@ from sqlalchemy import String, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.core.exceptions import ConflictError, NotFoundError
+from app.core.exceptions import ConflictError, NotFoundError, ValidationError
 from app.models.enums import BankRequestStatus, NotificationType, UserRole, UserStatus
 from app.models.ledger import BankChangeRequest
 from app.models.user import FarmerProfile, User
 from app.schemas.common import PageParams
 from app.services import audit_service, notification_service, region_scope
+
+
+async def generate_farmer_code(db: AsyncSession, *, year: int | None = None) -> str:
+    """Generate sequential Tech-Spec §3.1 Farmer ID: FARM-{YEAR}-{5-DIGIT SEQUENCE}."""
+    from sqlalchemy import text
+
+    yr = year or datetime.now(timezone.utc).year
+    try:
+        seq_val = (await db.execute(text("SELECT nextval('farmer_code_seq')"))).scalar_one()
+    except Exception:
+        existing_count = (await db.execute(select(func.count()).select_from(FarmerProfile))).scalar_one()
+        seq_val = int(existing_count) + 1
+    return f"FARM-{yr}-{int(seq_val):05d}"
+
+
+async def ensure_farmer_code(db: AsyncSession, profile: FarmerProfile | None) -> str | None:
+    if profile is None:
+        return None
+    if not profile.farmer_code:
+        profile.farmer_code = await generate_farmer_code(db)
+        await db.flush()
+    return profile.farmer_code
 
 
 async def get_own_profile(db: AsyncSession, *, user: User) -> tuple[User, FarmerProfile]:
@@ -45,7 +67,15 @@ async def update_own_profile(db: AsyncSession, *, user: User, updates: dict) -> 
 
 
 async def request_bank_change(
-    db: AsyncSession, *, farmer: User, bank_name: str, account_number: str, ifsc_code: str, upi_id: str | None
+    db: AsyncSession,
+    *,
+    farmer: User,
+    bank_name: str,
+    account_number: str,
+    ifsc_code: str,
+    upi_id: str | None,
+    account_holder_name: str | None = None,
+    branch_name: str | None = None,
 ) -> BankChangeRequest:
     # Fix vs. the legacy behaviour (Master Plan Module 4): block a second
     # request while one is already pending, rather than silently allowing
@@ -59,11 +89,20 @@ async def request_bank_change(
     if existing.scalar_one_or_none() is not None:
         raise ConflictError("A bank change request is already pending review")
 
+    from app.core.security import encrypt_bank_account
+
+    try:
+        encrypted_account = encrypt_bank_account(account_number)
+    except ValueError as exc:
+        raise ValidationError(str(exc)) from exc
+
     req = BankChangeRequest(
         farmer_id=farmer.id,
+        account_holder_name=account_holder_name,
         bank_name=bank_name,
-        account_number=account_number,
+        account_number=encrypted_account,
         ifsc_code=ifsc_code,
+        branch_name=branch_name,
         upi_id=upi_id,
     )
     db.add(req)
@@ -102,9 +141,13 @@ async def review_bank_change(
         profile_result = await db.execute(select(FarmerProfile).where(FarmerProfile.user_id == req.farmer_id))
         profile = profile_result.scalar_one_or_none()
         if profile:
+            if req.account_holder_name is not None:
+                profile.account_holder_name = req.account_holder_name
             profile.bank_name = req.bank_name
             profile.account_number = req.account_number
             profile.ifsc_code = req.ifsc_code
+            if req.branch_name is not None:
+                profile.branch_name = req.branch_name
             profile.upi_id = req.upi_id
 
     await notification_service.notify_user(
@@ -251,6 +294,7 @@ async def create_farmer(
     db.add(
         FarmerProfile(
             user_id=farmer.id,
+            farmer_code=await generate_farmer_code(db),
             address=address,
             acres_of_land=acres_of_land if acres_of_land is not None else Decimal("0"),
             crop_address=crop_address,
@@ -446,4 +490,31 @@ async def get_farmer_dashboard(db: AsyncSession, *, farmer: User) -> dict:
         "recent_crops": list(recent_crops),
         "recent_transactions": list(recent_transactions),
         "upcoming_visits": list(upcoming_visits),
+    }
+
+
+async def get_decrypted_bank_details(
+    db: AsyncSession, *, actor: User, farmer_id: uuid.UUID
+) -> dict:
+    """Explicitly reveal decrypted bank/Aadhaar details for authorized super_admin review with audit trail."""
+    from app.core.security import decrypt_aadhaar, decrypt_bank_account
+
+    _farmer, profile = await get_farmer_detail(db, farmer_id=farmer_id, actor=actor)
+    await audit_service.record(
+        db,
+        actor_id=actor.id,
+        action="farmer.bank_details_reveal",
+        entity_type="farmer_profile",
+        entity_id=profile.id,
+        new_value={"farmer_id": str(farmer_id)},
+    )
+    return {
+        "farmer_id": farmer_id,
+        "account_holder_name": profile.account_holder_name,
+        "bank_name": profile.bank_name,
+        "account_number": decrypt_bank_account(profile.account_number),
+        "ifsc_code": profile.ifsc_code,
+        "branch_name": profile.branch_name,
+        "upi_id": profile.upi_id,
+        "aadhaar_number": decrypt_aadhaar(profile.aadhaar_number),
     }

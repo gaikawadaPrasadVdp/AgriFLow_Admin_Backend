@@ -523,6 +523,10 @@ async def list_purchases_for_actor(db: AsyncSession, *, actor: User, params: Pag
 
     query = select(SeedPurchase).where(*filters)
     count_query = select(func.count()).select_from(SeedPurchase).where(*filters)
+    if actor.role.value != "farmer":
+        query, count_query = await region_scope.apply_farmer_id_region_scope(
+            db, query, count_query, actor=actor, farmer_id_col=SeedPurchase.farmer_id
+        )
 
     total = (await db.execute(count_query)).scalar_one()
     order_by = region_scope.apply_sort_order(
@@ -550,6 +554,7 @@ async def update_purchase_status(
     purchase = result.scalar_one_or_none()
     if purchase is None:
         raise NotFoundError("Seed purchase not found")
+    await region_scope.ensure_farmer_in_actor_region(db, actor=admin, farmer_id=purchase.farmer_id)
     old_status = purchase.payment_status
     if old_status == new_status:
         return purchase

@@ -15,15 +15,20 @@ from __future__ import annotations
 import hashlib
 import hmac
 import secrets
+import time
 
 import httpx
 
 from app.core.config import settings
-from app.core.exceptions import ValidationError
+from app.core.exceptions import AppError, ValidationError
 from app.core.logging import get_logger
-from app.core.redis import get_redis
+from app.core.redis import get_redis, is_available, mark_unavailable
 
 logger = get_logger(__name__)
+
+# Development-only process fallback when local Redis is unavailable.
+# Production always fails closed with HTTP 503 so multi-worker state never splits.
+_dev_otp_fallback: dict[str, tuple[str, int, float]] = {}
 
 OTP_TTL_SECONDS = 600
 OTP_MAX_ATTEMPTS = 5
@@ -55,11 +60,25 @@ async def issue(*, phone: str, purpose: str) -> str | None:
         raise ValidationError(f"Unknown OTP purpose: {purpose}")
 
     code = _generate_code()
-    redis = get_redis()
     key = _key(purpose, phone)
-    await redis.delete(key)
-    await redis.hset(key, mapping={"hash": _hash(code, phone), "attempts": "0"})
-    await redis.expire(key, OTP_TTL_SECONDS)
+    hashed = _hash(code, phone)
+
+    stored_in_redis = False
+    if is_available():
+        try:
+            redis = get_redis()
+            await redis.delete(key)
+            await redis.hset(key, mapping={"hash": hashed, "attempts": "0"})
+            await redis.expire(key, OTP_TTL_SECONDS)
+            stored_in_redis = True
+        except Exception as exc:
+            mark_unavailable()
+            logger.warning("otp_redis_issue_failed", error=str(exc), env=settings.ENVIRONMENT)
+
+    if not stored_in_redis:
+        if settings.ENVIRONMENT == "production":
+            raise AppError("OTP service is temporarily unavailable. Please try again shortly.")
+        _dev_otp_fallback[key] = (hashed, 0, time.monotonic() + OTP_TTL_SECONDS)
 
     await deliver(phone=phone, code=code, purpose=purpose)
     return code if settings.OTP_ECHO_IN_RESPONSE else None
@@ -159,23 +178,46 @@ async def deliver(*, phone: str, code: str, purpose: str) -> None:
 
 
 async def verify(*, phone: str, code: str, purpose: str, consume: bool = True) -> bool:
-    redis = get_redis()
     key = _key(purpose, phone)
-    stored = await redis.hgetall(key)
-    if not stored:
-        return False
 
-    attempts = int(stored.get("attempts", "0"))
-    if attempts >= OTP_MAX_ATTEMPTS:
-        await redis.delete(key)
-        return False
+    if is_available():
+        try:
+            redis = get_redis()
+            stored = await redis.hgetall(key)
+            if not stored:
+                return False
 
-    if not hmac.compare_digest(stored.get("hash", ""), _hash(code, phone)):
-        await redis.hincrby(key, "attempts", 1)
-        return False
+            attempts = int(stored.get("attempts", "0"))
+            if attempts >= OTP_MAX_ATTEMPTS:
+                await redis.delete(key)
+                return False
 
+            if not hmac.compare_digest(stored.get("hash", ""), _hash(code, phone)):
+                await redis.hincrby(key, "attempts", 1)
+                return False
+
+            if consume:
+                await redis.delete(key)
+            return True
+        except Exception as exc:
+            mark_unavailable()
+            logger.warning("otp_redis_verify_failed", error=str(exc), env=settings.ENVIRONMENT)
+
+    if settings.ENVIRONMENT == "production":
+        raise AppError("OTP verification service is temporarily unavailable. Please try again shortly.")
+
+    entry = _dev_otp_fallback.get(key)
+    if not entry:
+        return False
+    stored_hash, attempts, expires_at = entry
+    if time.monotonic() > expires_at or attempts >= OTP_MAX_ATTEMPTS:
+        _dev_otp_fallback.pop(key, None)
+        return False
+    if not hmac.compare_digest(stored_hash, _hash(code, phone)):
+        _dev_otp_fallback[key] = (stored_hash, attempts + 1, expires_at)
+        return False
     if consume:
-        await redis.delete(key)
+        _dev_otp_fallback.pop(key, None)
     return True
 
 

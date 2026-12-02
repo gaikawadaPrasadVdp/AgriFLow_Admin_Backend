@@ -3,6 +3,7 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Any
 
+from app.core.security import mask_aadhaar
 from app.integrations import storage
 from app.models.crop import Crop, FarmVisit
 from app.models.enums import BankRequestStatus
@@ -36,9 +37,11 @@ def profile_out(
         )
         pending_req = s.PendingBankRequestOut(
             request_id=latest_bank_request.id,
+            account_holder_name=getattr(latest_bank_request, "account_holder_name", None),
             bank_name=latest_bank_request.bank_name,
             masked_account_number=s.mask_account(latest_bank_request.account_number),
             ifsc_code=latest_bank_request.ifsc_code,
+            branch_name=getattr(latest_bank_request, "branch_name", None),
             upi_id=latest_bank_request.upi_id,
             status=status_str,
             requested_at=latest_bank_request.requested_at,
@@ -47,24 +50,33 @@ def profile_out(
 
     return s.FarmerProfileOut(
         farmer_id=user.id,
+        farmer_code=getattr(p, "farmer_code", None) if p else None,
         name=user.name,
         phone=user.phone,
+        alternate_phone=getattr(p, "alternate_phone", None) if p else None,
         email=user.email,
+        gender=getattr(p, "gender", None) if p else None,
+        date_of_birth=getattr(p, "date_of_birth", None) if p else None,
+        masked_aadhaar=mask_aadhaar(getattr(p, "aadhaar_number", None)) if p else None,
         status=user.status,
         farm_name=p.farm_name if p else None,
         address=p.address if p else None,
         village=p.village if p else None,
+        mandal=getattr(p, "mandal", None) if p else None,
         district=p.district if p else None,
         state=p.state if p else None,
+        pincode=getattr(p, "pincode", None) if p else None,
         crop_address=p.crop_address if p else None,
         acres_of_land=Decimal(p.acres_of_land or 0) if p else Decimal("0"),
         soil_type=p.soil_type if p else None,
         irrigation_type=p.irrigation_type if p else None,
         primary_crop=p.primary_crop if p else None,
         secondary_crop=p.secondary_crop if p else None,
+        account_holder_name=getattr(p, "account_holder_name", None) if p else None,
         bank_name=p.bank_name if p else None,
         bank_account_number=s.mask_account(p.account_number) if p else None,
         bank_ifsc=p.ifsc_code if p else None,
+        branch_name=getattr(p, "branch_name", None) if p else None,
         upi_id=p.upi_id if p else None,
         bank_status=bank_st,
         avatar_url=storage.read_url(p.profile_photo) if p else None,
@@ -217,6 +229,7 @@ def booking_out(b: BookingSlot, warehouse: Warehouse | None, slot: WarehouseSlot
         quantity_kg=Decimal(b.quantity_kg),
         booking_date=b.booking_date,
         delivery_address=b.delivery_address,
+        vehicle_number=getattr(b, "vehicle_number", None),
         status=b.status,
         notes=b.notes,
         warehouse_slot_id=b.warehouse_slot_id,

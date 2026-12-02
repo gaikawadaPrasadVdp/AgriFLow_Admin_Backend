@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, PlainSerializer, fi
 from app.models.enums import (
     BookingStatus,
     CropStage,
+    CropStatus,
     DocumentType,
     GrainGrade,
     NotificationType,
@@ -51,6 +52,15 @@ def normalize_phone(raw: str) -> str:
 def mask_account(number: str | None) -> str | None:
     if not number:
         return number
+    if number.startswith("enc:"):
+        from app.core.security import decrypt_bank_account
+
+        plain = decrypt_bank_account(number)
+        if not plain:
+            parts = number.split(":", 2)
+            last4 = parts[1] if len(parts) >= 2 and len(parts[1]) == 4 else "****"
+            return f"****{last4}"
+        number = plain
     return "*" * max(0, len(number) - 4) + number[-4:]
 
 
@@ -88,24 +98,33 @@ class FarmerUser(BaseModel):
 
 class FarmerProfileOut(BaseModel):
     farmer_id: uuid.UUID
+    farmer_code: str | None = Field(default=None, description="FARM-{YEAR}-{5-DIGIT SEQUENCE}")
     name: str
     phone: str
+    alternate_phone: str | None = None
     email: str | None
+    gender: str | None = None
+    date_of_birth: date | None = None
+    masked_aadhaar: str | None = Field(default=None, description="Masked Aadhaar (XXXX-XXXX-1234)")
     status: UserStatus
     farm_name: str | None
     address: str | None
     village: str | None
+    mandal: str | None = None
     district: str | None
     state: str | None
+    pincode: str | None = None
     crop_address: str | None
     acres_of_land: Number
     soil_type: str | None
     irrigation_type: str | None
     primary_crop: str | None
     secondary_crop: str | None
+    account_holder_name: str | None = None
     bank_name: str | None
     bank_account_number: str | None = Field(description="Masked — only the last 4 digits are visible")
     bank_ifsc: str | None
+    branch_name: str | None = None
     upi_id: str | None
     bank_status: str
     avatar_url: str | None
@@ -117,9 +136,11 @@ class FarmerProfileOut(BaseModel):
 
 class PendingBankRequestOut(BaseModel):
     request_id: uuid.UUID
+    account_holder_name: str | None = None
     bank_name: str | None = None
     masked_account_number: str | None = Field(default=None, description="Masked account number")
     ifsc_code: str | None = None
+    branch_name: str | None = None
     upi_id: str | None = None
     status: str
     requested_at: datetime
@@ -145,12 +166,18 @@ class FarmerTokenResponse(BaseModel):
 # ── Profile ─────────────────────────────────────────────────────────────
 class FarmerProfileUpdate(_Strict):
     name: str | None = Field(default=None, min_length=2, max_length=100)
+    alternate_phone: str | None = Field(default=None, max_length=20)
     email: EmailStr | None = None
+    gender: str | None = Field(default=None, max_length=20)
+    date_of_birth: date | None = None
+    aadhaar_number: str | None = Field(default=None, max_length=20)
     farm_name: str | None = Field(default=None, max_length=100)
     address: str | None = None
     village: str | None = Field(default=None, max_length=100)
+    mandal: str | None = Field(default=None, max_length=100)
     district: str | None = Field(default=None, max_length=100)
     state: str | None = Field(default=None, max_length=100)
+    pincode: str | None = Field(default=None, max_length=10)
     crop_address: str | None = None
     acres_of_land: Decimal | None = Field(default=None, ge=0, le=100000)
     soil_type: str | None = Field(default=None, max_length=80)
@@ -158,11 +185,40 @@ class FarmerProfileUpdate(_Strict):
     primary_crop: str | None = Field(default=None, max_length=100)
     secondary_crop: str | None = Field(default=None, max_length=100)
 
+    @field_validator("alternate_phone", mode="before")
+    @classmethod
+    def _alt_phone(cls, v: Any) -> str | None:
+        if v is None or (isinstance(v, str) and not v.strip()):
+            return None
+        return normalize_phone(str(v))
+
+    @field_validator("aadhaar_number", mode="before")
+    @classmethod
+    def _aadhaar(cls, v: Any) -> str | None:
+        if v is None or (isinstance(v, str) and not v.strip()):
+            return None
+        digits = re.sub(r"\D", "", str(v))
+        if not re.fullmatch(r"\d{12}", digits):
+            raise ValueError("Aadhaar number must be exactly 12 digits")
+        return digits
+
+    @field_validator("pincode", mode="before")
+    @classmethod
+    def _pincode(cls, v: Any) -> str | None:
+        if v is None or (isinstance(v, str) and not v.strip()):
+            return None
+        digits = re.sub(r"\D", "", str(v))
+        if not re.fullmatch(r"\d{6}", digits):
+            raise ValueError("Pincode must be a 6-digit Indian postal code")
+        return digits
+
 
 class BankChangeIn(BaseModel):
+    account_holder_name: str | None = Field(default=None, max_length=150)
     bank_name: str = Field(min_length=2, max_length=100)
     account_number: str = Field(pattern=r"^\d{9,18}$")
     ifsc_code: str
+    branch_name: str | None = Field(default=None, max_length=100)
     upi_id: str | None = Field(default=None, max_length=100)
 
     @field_validator("upi_id", mode="before")
@@ -292,6 +348,7 @@ class CropUpdateIn(_Strict):
     sowing_date: date | None = None
     harvest_date: date | None = None
     status: CropStage | None = None
+    lifecycle_status: CropStatus | None = None
     notes: str | None = None
     farmer_comment: str | None = Field(default=None, max_length=1000)
 
@@ -400,6 +457,7 @@ class BookSlotIn(BaseModel):
     booking_date: date
     delivery_address: str = Field(min_length=4)
     grain_sale_id: uuid.UUID | None = None
+    vehicle_number: str | None = Field(default=None, max_length=30)
     notes: str | None = None
 
 
@@ -422,6 +480,7 @@ class BookingOut(BaseModel):
     quantity_kg: Number
     booking_date: date
     delivery_address: str
+    vehicle_number: str | None = None
     status: BookingStatus
     notes: str | None
     warehouse_slot_id: uuid.UUID | None
@@ -472,7 +531,7 @@ class UnreadCountOut(BaseModel):
 
 class FcmTokenIn(BaseModel):
     fcm_token: str = Field(min_length=20, max_length=4096)
-    device_type: str = Field(default="android", pattern="^(android|ios)$")
+    device_type: str = Field(default="android", pattern="^(android|ios|web)$")
 
 
 # ── Ledger & market ─────────────────────────────────────────────────────
@@ -529,8 +588,29 @@ class DashboardOrder(BaseModel):
     amount: Number
 
 
+class MarketRateHistoryPoint(BaseModel):
+    id: uuid.UUID
+    crop_type: str
+    grade: GrainGrade
+    variety: str | None = None
+    price_per_kg: Number
+    price_per_qtl: Number
+    effective_date: date
+
+
+class YieldEstimateOut(BaseModel):
+    crop_type: str
+    grade: GrainGrade
+    acres: Number
+    avg_yield_kg_per_acre: Number
+    expected_yield_kg: Number
+    market_rate_per_kg: Number | None = None
+    estimated_revenue: Number | None = None
+
+
 class DashboardOut(BaseModel):
     farmer_id: uuid.UUID
+    farmer_code: str | None = None
     farmer_name: str
     farm_name: str | None
     active_crops_count: int

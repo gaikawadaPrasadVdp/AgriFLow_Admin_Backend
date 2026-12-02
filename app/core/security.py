@@ -18,7 +18,9 @@ login rather than needing a bulk offline rehash (which is impossible
 anyway — bcrypt hashes can't be converted without the plaintext password).
 """
 import asyncio
+import base64
 import concurrent.futures
+import hashlib
 import os
 import re
 import secrets
@@ -29,6 +31,7 @@ from typing import Any, Literal
 import bcrypt
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
+from cryptography.fernet import Fernet, InvalidToken
 from jose import JWTError, jwt
 
 from app.core.config import settings
@@ -158,6 +161,96 @@ def generate_opaque_refresh_token() -> str:
     return secrets.token_urlsafe(48)
 
 
+def _sensitive_fernet() -> Fernet:
+    secret = settings.SENSITIVE_ENCRYPTION_KEY or settings.JWT_SECRET_KEY
+    key_bytes = hashlib.sha256(f"agriflow-aadhaar:{secret}".encode("utf-8")).digest()
+    return Fernet(base64.urlsafe_b64encode(key_bytes))
+
+
+def encrypt_aadhaar(raw_aadhaar: str) -> str:
+    """Encrypt 12-digit Aadhaar number at rest; stores only encrypted token with last-4 suffix marker."""
+    digits = re.sub(r"\D", "", raw_aadhaar or "")
+    if not re.fullmatch(r"\d{12}", digits):
+        raise ValueError("Aadhaar number must be exactly 12 digits")
+    token = _sensitive_fernet().encrypt(digits.encode("utf-8")).decode("ascii")
+    return f"enc:{digits[-4:]}:{token}"
+
+
+def decrypt_aadhaar(stored_value: str | None) -> str | None:
+    if not stored_value:
+        return None
+    if stored_value.startswith("enc:"):
+        parts = stored_value.split(":", 2)
+        if len(parts) == 3:
+            try:
+                return _sensitive_fernet().decrypt(parts[2].encode("ascii")).decode("utf-8")
+            except (InvalidToken, ValueError):
+                return None
+    return stored_value
+
+
+def encrypt_bank_account(raw_account: str) -> str:
+    """Encrypt bank account number at rest with an unencrypted last-4 suffix marker for masking."""
+    cleaned = re.sub(r"\s+", "", raw_account or "")
+    if not cleaned or len(cleaned) < 4:
+        raise ValueError("Bank account number must be at least 4 characters")
+    if cleaned.startswith("enc:"):
+        return cleaned
+    token = _sensitive_fernet().encrypt(cleaned.encode("utf-8")).decode("ascii")
+    return f"enc:{cleaned[-4:]}:{token}"
+
+
+def decrypt_bank_account(stored_value: str | None) -> str | None:
+    if not stored_value:
+        return None
+    if stored_value.startswith("enc:"):
+        parts = stored_value.split(":", 2)
+        if len(parts) == 3:
+            try:
+                return _sensitive_fernet().decrypt(parts[2].encode("ascii")).decode("utf-8")
+            except (InvalidToken, ValueError):
+                return None
+    return stored_value
+
+
+def mask_bank_account(stored_value: str | None) -> str | None:
+    """Return XXXX-1234 without decrypting or exposing the full bank account number."""
+    if not stored_value:
+        return None
+    if stored_value.startswith("enc:"):
+        parts = stored_value.split(":", 2)
+        if len(parts) >= 2 and len(parts[1]) == 4:
+            return f"XXXX-{parts[1]}"
+        plain = decrypt_bank_account(stored_value)
+        if plain and len(plain) >= 4:
+            return f"XXXX-{plain[-4:]}"
+        return "XXXX-****"
+    cleaned = re.sub(r"\s+", "", stored_value)
+    if len(cleaned) >= 4:
+        return f"XXXX-{cleaned[-4:]}"
+    return "XXXX-****"
+
+
+def mask_aadhaar(stored_value: str | None) -> str | None:
+    """Return XXXX-XXXX-1234 without decrypting or exposing full Aadhaar."""
+    if not stored_value:
+        return None
+    if stored_value.startswith("enc:"):
+        parts = stored_value.split(":", 2)
+        if len(parts) >= 2 and re.fullmatch(r"\d{4}", parts[1]):
+            return f"XXXX-XXXX-{parts[1]}"
+        if len(parts) == 3:
+            try:
+                plain = _sensitive_fernet().decrypt(parts[2].encode("ascii")).decode("utf-8")
+                return f"XXXX-XXXX-{plain[-4:]}"
+            except (InvalidToken, ValueError):
+                return "XXXX-XXXX-****"
+    digits = re.sub(r"\D", "", stored_value)
+    if len(digits) >= 4:
+        return f"XXXX-XXXX-{digits[-4:]}"
+    return None
+
+
 __all__ = [
     "hash_password",
     "hash_password_async",
@@ -168,6 +261,12 @@ __all__ = [
     "create_access_token",
     "decode_token",
     "generate_opaque_refresh_token",
+    "encrypt_aadhaar",
+    "decrypt_aadhaar",
+    "mask_aadhaar",
+    "encrypt_bank_account",
+    "decrypt_bank_account",
+    "mask_bank_account",
     "JWTError",
 ]
 

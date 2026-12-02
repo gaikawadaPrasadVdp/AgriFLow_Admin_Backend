@@ -11,7 +11,9 @@ import structlog
 _REDACT_KEYS = {
     "password", "password_hash", "otp", "jwt", "token", "access_token",
     "refresh_token", "account_number", "ifsc_code", "upi_id", "secret",
-    "authorization", "jwt_secret_key", "supabase_service_role_key",
+    "aadhaar_number", "aadhaar", "sensitive_encryption_key",
+    "s3_secret_access_key", "authorization", "cookie", "x-api-key",
+    "jwt_secret_key", "supabase_service_role_key",
 }
 
 

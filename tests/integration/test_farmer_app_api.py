@@ -147,40 +147,33 @@ async def test_crop_lifecycle_and_ownership(client, fake_redis, db_session):
     assert [v["visit_month"] for v in body["visits"]] == [1, 4], "Cotton is inspected at months 1 and 4"
     assert body["crop"]["notes"] == "Near canal"
 
-    # SSS-007: Farmers cannot mutate or delete crops via API once registered.
-    blocked_patch = await client.patch(
+    # Farmers can update stage/readiness/comment on own active crops and soft-delete with audit history;
+    # IDOR access returns 404 and closed crops reject further edits with 409.
+    upd_resp = await client.patch(
         f"{API}/crops/{crop_id}",
         headers=headers,
         json={"status": "Growing", "acres": 7, "farmer_comment": "the crop has been sowed well"},
     )
-    assert blocked_patch.status_code == 403
+    assert upd_resp.status_code == 200, upd_resp.text
+    assert upd_resp.json()["data"]["status"] == "Growing"
 
-    blocked_delete = await client.request(
+    stolen_patch = await client.patch(
+        f"{API}/crops/{crop_id}",
+        headers=auth_headers(other),
+        json={"acres": 1},
+    )
+    assert stolen_patch.status_code == 404
+    stolen_del = await client.request(
+        "DELETE", f"{API}/crops/{crop_id}", headers=auth_headers(other), json={"reason": "Testing stolen"}
+    )
+    assert stolen_del.status_code == 404
+
+    del_resp = await client.request(
         "DELETE", f"{API}/crops/{crop_id}", headers=headers, json={"reason": "Harvest complete"}
     )
-    assert blocked_delete.status_code == 403
+    assert del_resp.status_code == 200, del_resp.text
 
     assert len((await client.get(f"{API}/crops/{crop_id}/inspections", headers=headers)).json()["data"]) == 2
-
-    # Service-layer soft-delete & ownership checks preserve audit history
-    from app.core.exceptions import ConflictError, NotFoundError
-    from app.models.enums import CropStage
-    from app.services import crop_service
-
-    updated = await crop_service.update_own_crop(
-        db_session,
-        farmer=owner,
-        crop_id=uuid.UUID(crop_id),
-        updates={"stage": CropStage.GROWING, "acres": Decimal("7"), "farmer_comment": "the crop has been sowed well"},
-    )
-    assert updated.stage == CropStage.GROWING
-    with pytest.raises(NotFoundError):
-        await crop_service.update_own_crop(db_session, farmer=other, crop_id=uuid.UUID(crop_id), updates={"acres": Decimal("1")})
-    with pytest.raises(NotFoundError):
-        await crop_service.delete_own_crop(db_session, farmer=other, crop_id=uuid.UUID(crop_id), reason="Testing stolen")
-
-    await crop_service.delete_own_crop(db_session, farmer=owner, crop_id=uuid.UUID(crop_id), reason="Harvest complete")
-    await db_session.commit()
 
     active = (await client.get(f"{API}/crops", headers=headers)).json()["data"]
     assert crop_id not in [c["id"] for c in active], "A deleted crop must not appear in the active list"
@@ -198,12 +191,17 @@ async def test_crop_lifecycle_and_ownership(client, fake_redis, db_session):
     ).json()["data"]
     assert len(inspections_after_delete) == 2, "Inspection history must remain reachable by crop id"
 
-    # Idempotent: deleting an already-deleted crop is not an error.
-    await crop_service.delete_own_crop(db_session, farmer=owner, crop_id=uuid.UUID(crop_id), reason="Repeat")
+    # Idempotent: deleting an already-deleted crop returns 200.
+    repeat_del = await client.request(
+        "DELETE", f"{API}/crops/{crop_id}", headers=headers, json={"reason": "Repeat"}
+    )
+    assert repeat_del.status_code == 200
 
     # A deleted crop is frozen: no further edits or scans.
-    with pytest.raises(ConflictError):
-        await crop_service.update_own_crop(db_session, farmer=owner, crop_id=uuid.UUID(crop_id), updates={"acres": Decimal("3")})
+    patch_after_del = await client.patch(
+        f"{API}/crops/{crop_id}", headers=headers, json={"acres": 3}
+    )
+    assert patch_after_del.status_code == 409
 
     scan_attempt = await client.post(
         f"{API}/crops/{crop_id}/scan", headers=headers,
@@ -606,3 +604,128 @@ async def test_farmer_inactive_guards_offers_bank_history_and_docs(client, fake_
     docs_resp = await client.get(f"{API}/documents", headers=auth_headers(farmer))
     assert docs_resp.status_code == 200
     assert len(docs_resp.json()["data"]) == 1 and docs_resp.json()["data"][0]["document_type"] == "passbook"
+
+
+async def test_farmer_code_extended_kyc_vehicle_ledger_filter_and_market_intelligence(
+    client, fake_redis, db_session
+):
+    from app.models.enums import TransactionDirection, TransactionReferenceType, TransactionStatus
+    from app.models.ledger import Transaction
+
+    farmer = await _farmer(db_session)
+    headers = auth_headers(farmer)
+
+    # 1. FARM-{YEAR}-{SEQUENCE} generated & returned on profile/dashboard
+    prof = (await client.get(f"{API}/profile", headers=headers)).json()["data"]
+    assert prof["farmer_code"] and prof["farmer_code"].startswith("FARM-")
+
+    dash = (await client.get(f"{API}/dashboard", headers=headers)).json()["data"]
+    assert dash["farmer_code"] == prof["farmer_code"]
+
+    # 2. Extended KYC fields + Aadhaar encryption/masking
+    upd = await client.patch(
+        f"{API}/profile",
+        headers=headers,
+        json={
+            "alternate_phone": "+91 91234 56789",
+            "gender": "Male",
+            "date_of_birth": "1990-05-15",
+            "mandal": "Nandyal",
+            "pincode": "518501",
+            "aadhaar_number": "1234 5678 9012",
+        },
+    )
+    assert upd.status_code == 200, upd.text
+    upd_data = upd.json()["data"]
+    assert upd_data["alternate_phone"] == "9123456789"
+    assert upd_data["gender"] == "Male"
+    assert upd_data["mandal"] == "Nandyal"
+    assert upd_data["pincode"] == "518501"
+    assert upd_data["masked_aadhaar"] == "XXXX-XXXX-9012"
+
+    # 3. Account Holder Name & Branch Name on Bank Change
+    b_resp = await client.post(
+        f"{API}/profile/bank-request",
+        headers=headers,
+        json={
+            "account_holder_name": "Ramesh Kumar Reddy",
+            "bank_name": "Union Bank",
+            "account_number": "998877665544",
+            "ifsc_code": "UBIN0530001",
+            "branch_name": "Kurnool Main",
+        },
+    )
+    assert b_resp.status_code == 201, b_resp.text
+    reqs = (await client.get(f"{API}/profile/bank-requests", headers=headers)).json()["data"]
+    assert reqs[0]["account_holder_name"] == "Ramesh Kumar Reddy"
+    assert reqs[0]["branch_name"] == "Kurnool Main"
+
+    # 4. Vehicle Number on Slot Booking
+    slot = await _slot(db_session, capacity="5000")
+    book_resp = await client.post(
+        f"{API}/grain-sales/book-slot",
+        headers=headers,
+        json={
+            "warehouse_id": str(slot.warehouse_id),
+            "warehouse_slot_id": str(slot.id),
+            "grain_type": "Cotton",
+            "quantity_kg": 400,
+            "booking_date": str(slot.slot_date),
+            "delivery_address": "Kurnool Gate 1",
+            "vehicle_number": "ap21ab1234",
+        },
+    )
+    assert book_resp.status_code == 201, book_resp.text
+    bookings = (await client.get(f"{API}/grain-sales/bookings", headers=headers)).json()["data"]
+    assert bookings[0]["vehicle_number"] == "AP21AB1234"
+
+    # 5. Server-side direction filter on Transactions
+    db_session.add_all([
+        Transaction(
+            farmer_id=farmer.id,
+            reference_type=TransactionReferenceType.GRAIN_SALE,
+            amount=Decimal("25000"),
+            direction=TransactionDirection.CREDIT,
+            status=TransactionStatus.COMPLETED,
+        ),
+        Transaction(
+            farmer_id=farmer.id,
+            reference_type=TransactionReferenceType.SEED_PURCHASE,
+            amount=Decimal("1200"),
+            direction=TransactionDirection.DEBIT,
+            status=TransactionStatus.COMPLETED,
+        ),
+    ])
+    today = date.today()
+    db_session.add_all([
+        MarketRate(crop_type="Cotton", grade="A", price_per_kg=Decimal("70.00"), effective_date=today - timedelta(days=5)),
+        MarketRate(crop_type="Cotton", grade="A", price_per_kg=Decimal("74.00"), effective_date=today),
+    ])
+    await db_session.commit()
+
+    credits_only = (await client.get(f"{API}/transactions?direction=credit", headers=headers)).json()["data"]
+    assert len(credits_only) == 1 and credits_only[0]["direction"] == "credit"
+    debits_only = (await client.get(f"{API}/transactions?direction=debit", headers=headers)).json()["data"]
+    assert len(debits_only) == 1 and debits_only[0]["direction"] == "debit"
+
+    # 6. Yield estimation & Market rate history endpoints
+    est_resp = await client.get(f"{API}/grain-sales/yield-estimate?crop_type=Cotton&acres=4&grade=A", headers=headers)
+    assert est_resp.status_code == 200, est_resp.text
+    est = est_resp.json()["data"]
+    assert est["expected_yield_kg"] == 3400.0
+    assert est["market_rate_per_kg"] == 74.0
+    assert est["estimated_revenue"] == 251600.0
+
+    hist_farmer = await client.get(f"{API}/market-rates/history?crop_type=Cotton", headers=headers)
+    assert hist_farmer.status_code == 200 and len(hist_farmer.json()["data"]) >= 2
+
+    hist_public = await client.get("/api/v1/public/market-rates/history?crop_type=Cotton")
+    assert hist_public.status_code == 200 and len(hist_public.json()["data"]) >= 2
+
+    # 7. Web FCM token registration
+    fcm_resp = await client.post(
+        f"{API}/notifications/fcm-token",
+        headers=headers,
+        json={"fcm_token": "web_push_token_sample_1234567890", "device_type": "web"},
+    )
+    assert fcm_resp.status_code == 200

@@ -11,8 +11,14 @@ from app.schemas.common import PageParams
 async def list_for_user(db: AsyncSession, *, user_id: uuid.UUID, params: PageParams) -> tuple[list[Notification], int]:
     from sqlalchemy import func
 
-    query = select(Notification).where(Notification.user_id == user_id)
-    count_query = select(func.count()).select_from(Notification).where(Notification.user_id == user_id)
+    filters = [Notification.user_id == user_id]
+    if params.status and params.status.strip().lower() == "unread":
+        filters.append(Notification.is_read.is_(False))
+    elif params.status and params.status.strip().lower() == "read":
+        filters.append(Notification.is_read.is_(True))
+
+    query = select(Notification).where(*filters)
+    count_query = select(func.count()).select_from(Notification).where(*filters)
     total = (await db.execute(count_query)).scalar_one()
     query = (
         query.order_by(Notification.created_at.desc())
