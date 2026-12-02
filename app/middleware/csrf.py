@@ -40,6 +40,8 @@ class CSRFMiddleware(BaseHTTPMiddleware):
         exempt_paths = (
             f"{prefix}/auth/login",
             f"{prefix}/farmer/auth/login",
+            f"{prefix}/auth/refresh",
+            f"{prefix}/farmer/auth/refresh",
             f"{prefix}/auth/register",
             f"{prefix}/auth/send-otp",
             f"{prefix}/auth/verify-otp",

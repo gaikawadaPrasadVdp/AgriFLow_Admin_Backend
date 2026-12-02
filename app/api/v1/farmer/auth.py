@@ -9,7 +9,7 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.dependencies import CurrentUser
 from app.core.exceptions import ForbiddenError, UnauthorizedError
-from app.core.security import clear_auth_cookies, set_auth_cookies
+from app.core.security import clear_auth_cookies, set_auth_cookies, verify_csrf_for_cookie_refresh
 from app.models.enums import UserRole, UserStatus
 from app.models.user import FarmerProfile
 from app.schemas import farmer_app as s
@@ -51,11 +51,12 @@ async def refresh(
     db: Annotated[AsyncSession, Depends(get_db)],
     body: s.FarmerRefreshRequest | None = Body(default=None),
 ):
-    raw_refresh = (body.refresh_token if body and body.refresh_token else None) or request.cookies.get(
-        settings.AUTH_COOKIE_REFRESH_NAME
-    )
+    body_refresh = body.refresh_token if body and body.refresh_token else None
+    raw_refresh = body_refresh or request.cookies.get(settings.AUTH_COOKIE_REFRESH_NAME)
     if not raw_refresh:
         raise UnauthorizedError("Missing refresh token")
+    if not body_refresh:
+        verify_csrf_for_cookie_refresh(request)
     access, refresh_token, expires_in, user = await auth_service.rotate_refresh_token(
         db, refresh_token=raw_refresh
     )

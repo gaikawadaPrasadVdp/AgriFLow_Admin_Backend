@@ -221,6 +221,20 @@ def clear_auth_cookies(response: Any) -> None:
     response.delete_cookie(key=settings.AUTH_COOKIE_CSRF_NAME, path="/", domain=domain)
 
 
+def verify_csrf_for_cookie_refresh(request: Any) -> None:
+    """Enforce double-submit CSRF when refresh uses the HttpOnly cookie instead of JSON body."""
+    if not settings.CSRF_ENABLED:
+        return
+    import hmac
+
+    from app.core.exceptions import ForbiddenError
+
+    csrf_cookie = request.cookies.get(settings.AUTH_COOKIE_CSRF_NAME) or ""
+    csrf_header = request.headers.get("x-csrf-token") or ""
+    if not csrf_cookie or not csrf_header or not hmac.compare_digest(csrf_cookie, csrf_header):
+        raise ForbiddenError("CSRF token missing or invalid")
+
+
 def encrypt_aadhaar(raw_aadhaar: str) -> str:
     """Encrypt 12-digit Aadhaar number at rest; stores only encrypted token with last-4 suffix marker."""
     digits = re.sub(r"\D", "", raw_aadhaar or "")

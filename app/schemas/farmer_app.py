@@ -80,7 +80,7 @@ class FarmerLoginRequest(BaseModel):
 
 
 class FarmerRefreshRequest(BaseModel):
-    refresh_token: str = Field(min_length=10)
+    refresh_token: str | None = Field(default=None, min_length=10)
 
 
 class FarmerLogoutRequest(BaseModel):

@@ -432,10 +432,23 @@ async def test_core_e2e_workflow_handoffs_and_permissions(
         )
     ).status_code == 403
 
-    # Manager reviews & approves grain sale -> 280 * 40 = 11200.00
-    rev_resp = await client.patch(
+    # Manager cannot bypass final super_admin approval on grain sale (Decision 5)
+    mgr_rev = await client.patch(
         f"/api/v1/grain-sales/{sale_id}/review",
         headers=auth_headers(manager),
+        json={
+            "booking_slot_id": booking_id,
+            "good_quantity_kg": 280.0,
+            "bad_quantity_kg": 20.0,
+            "approve": True,
+        },
+    )
+    assert mgr_rev.status_code == 403
+
+    # Super Admin reviews & approves grain sale -> 280 * 40 = 11200.00
+    rev_resp = await client.patch(
+        f"/api/v1/grain-sales/{sale_id}/review",
+        headers=auth_headers(super_admin),
         json={
             "booking_slot_id": booking_id,
             "good_quantity_kg": 280.0,

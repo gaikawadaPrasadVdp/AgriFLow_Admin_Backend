@@ -173,10 +173,10 @@ ENDPOINTS: list[tuple[str, str, set[str], dict | None]] = [
     (
         "PATCH",
         f"/api/v1/grain-sales/{_ID}/review",
-        {MANAGER, SUPER_ADMIN},
+        {SUPER_ADMIN},
         {"booking_slot_id": _ID, "good_quantity_kg": "1", "bad_quantity_kg": "0", "approve": True},
     ),
-    ("PATCH", f"/api/v1/grain-sales/{_ID}/pay", {MANAGER, SUPER_ADMIN}, {}),
+    ("PATCH", f"/api/v1/grain-sales/{_ID}/pay", {SUPER_ADMIN}, {}),
     (
         "POST",
         "/api/v1/grain-sales/procure",
@@ -202,7 +202,7 @@ ENDPOINTS: list[tuple[str, str, set[str], dict | None]] = [
         {MANAGER, SUPER_ADMIN},
         {"good_quantity_kg": "9", "bad_quantity_kg": "1"},
     ),
-    ("PATCH", f"/api/v1/transactions/{_ID}/pay", {MANAGER, SUPER_ADMIN}, {}),
+    ("PATCH", f"/api/v1/transactions/{_ID}/pay", {SUPER_ADMIN}, {}),
     (
         "POST",
         "/api/v1/transactions",
