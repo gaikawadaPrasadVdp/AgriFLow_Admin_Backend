@@ -12,6 +12,7 @@ def _base_kwargs(**overrides) -> dict:
     base = dict(
         DATABASE_URL="postgresql+asyncpg://user:pass@db.supabase.co:5432/postgres",
         JWT_SECRET_KEY="a" * 40,
+        SENSITIVE_ENCRYPTION_KEY="b" * 40,
         CORS_ALLOWED_ORIGINS="https://agriflow.example.com",
         REDIS_URL="redis://prod-redis.internal:6379/0",
         STORAGE_PROVIDER="supabase",
