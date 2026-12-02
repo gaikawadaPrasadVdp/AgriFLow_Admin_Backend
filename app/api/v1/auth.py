@@ -1,11 +1,13 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Body, Depends, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.dependencies import ActiveUser, CurrentUser
+from app.core.exceptions import UnauthorizedError
+from app.core.security import clear_auth_cookies, set_auth_cookies
 from app.schemas.auth import (
     ChangePasswordRequest,
     ForgotPasswordResetRequest,
@@ -39,9 +41,10 @@ async def register(body: RegisterRequest, db: Annotated[AsyncSession, Depends(ge
 
 
 @router.post("/login", response_model=SuccessResponse[TokenResponse])
-async def login(body: LoginRequest, db: Annotated[AsyncSession, Depends(get_db)]):
+async def login(body: LoginRequest, response: Response, db: Annotated[AsyncSession, Depends(get_db)]):
     user = await auth_service.authenticate(db, phone=body.phone, password=body.password)
     access, refresh, expires_in = await auth_service.issue_token_pair(db, user=user)
+    set_auth_cookies(response, access_token=access, refresh_token=refresh)
     return SuccessResponse(
         data=TokenResponse(
             access_token=access, refresh_token=refresh, expires_in=expires_in, user=UserPublic.model_validate(user)
@@ -50,10 +53,21 @@ async def login(body: LoginRequest, db: Annotated[AsyncSession, Depends(get_db)]
 
 
 @router.post("/refresh", response_model=SuccessResponse[TokenResponse])
-async def refresh(body: RefreshRequest, db: Annotated[AsyncSession, Depends(get_db)]):
-    access, refresh_token, expires_in, user = await auth_service.rotate_refresh_token(
-        db, refresh_token=body.refresh_token
+async def refresh(
+    request: Request,
+    response: Response,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    body: RefreshRequest | None = Body(default=None),
+):
+    raw_refresh = (body.refresh_token if body and body.refresh_token else None) or request.cookies.get(
+        settings.AUTH_COOKIE_REFRESH_NAME
     )
+    if not raw_refresh:
+        raise UnauthorizedError("Missing refresh token")
+    access, refresh_token, expires_in, user = await auth_service.rotate_refresh_token(
+        db, refresh_token=raw_refresh
+    )
+    set_auth_cookies(response, access_token=access, refresh_token=refresh_token)
     return SuccessResponse(
         data=TokenResponse(
             access_token=access, refresh_token=refresh_token, expires_in=expires_in, user=UserPublic.model_validate(user)
@@ -62,8 +76,9 @@ async def refresh(body: RefreshRequest, db: Annotated[AsyncSession, Depends(get_
 
 
 @router.post("/logout", response_model=MessageResponse)
-async def logout(user: CurrentUser, db: Annotated[AsyncSession, Depends(get_db)]):
+async def logout(user: CurrentUser, response: Response, db: Annotated[AsyncSession, Depends(get_db)]):
     await auth_service.logout_user(db, user=user)
+    clear_auth_cookies(response)
     return MessageResponse(message="Logged out")
 
 

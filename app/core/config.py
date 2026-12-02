@@ -54,6 +54,12 @@ class Settings(BaseSettings):
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 15
     REFRESH_TOKEN_EXPIRE_DAYS: int = 30
+    AUTH_COOKIE_ACCESS_NAME: str = "agriflow_access_token"
+    AUTH_COOKIE_REFRESH_NAME: str = "agriflow_refresh_token"
+    AUTH_COOKIE_CSRF_NAME: str = "agriflow_csrf_token"
+    AUTH_COOKIE_SAMESITE: str = "lax"  # "none" requires HTTPS (Secure=True)
+    AUTH_COOKIE_DOMAIN: str = ""
+    CSRF_ENABLED: bool = True
 
     # ── Redis ────────────────────────────────────────────────────────
     REDIS_URL: str = "redis://localhost:6379/0"
@@ -156,6 +162,15 @@ class Settings(BaseSettings):
             problems.append("JWT_SECRET_KEY is a placeholder value — set a real random secret")
         elif len(self.JWT_SECRET_KEY) < 32:
             problems.append(f"JWT_SECRET_KEY is only {len(self.JWT_SECRET_KEY)} chars — use at least 32")
+
+        if self.SENSITIVE_ENCRYPTION_KEY in _PLACEHOLDER_SECRETS:
+            problems.append("SENSITIVE_ENCRYPTION_KEY is missing or placeholder — set a dedicated random key in production")
+        elif len(self.SENSITIVE_ENCRYPTION_KEY) < 32:
+            problems.append(
+                f"SENSITIVE_ENCRYPTION_KEY is only {len(self.SENSITIVE_ENCRYPTION_KEY)} chars — use at least 32"
+            )
+        elif self.SENSITIVE_ENCRYPTION_KEY == self.JWT_SECRET_KEY:
+            problems.append("SENSITIVE_ENCRYPTION_KEY must be distinct from JWT_SECRET_KEY")
 
         if _LOCAL_HOST_PATTERN.search(self.DATABASE_URL):
             problems.append("DATABASE_URL points at localhost/127.0.0.1/0.0.0.0 — use the real production host")

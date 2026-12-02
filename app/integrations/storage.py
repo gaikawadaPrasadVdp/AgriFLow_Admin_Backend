@@ -81,6 +81,37 @@ def _s3_read_url(key: str) -> str:
     )
 
 
+def _supabase_signed_read_url(key: str) -> str:
+    if not settings.SUPABASE_URL or not settings.SUPABASE_SERVICE_ROLE_KEY:
+        raise ValidationError("Supabase Storage is not configured for private signed URLs")
+    normalized = key.lstrip("/")
+    if "/" not in normalized:
+        raise ValidationError("Invalid storage object path")
+    bucket, obj_path = normalized.split("/", 1)
+    sign_endpoint = f"{settings.SUPABASE_URL.rstrip('/')}/storage/v1/object/sign/{bucket}/{obj_path}"
+    with httpx.Client(timeout=10.0) as client:
+        resp = client.post(
+            sign_endpoint,
+            headers={
+                "Authorization": f"Bearer {settings.SUPABASE_SERVICE_ROLE_KEY}",
+                "apikey": settings.SUPABASE_SERVICE_ROLE_KEY,
+                "Content-Type": "application/json",
+            },
+            json={"expiresIn": settings.S3_PRESIGN_EXPIRES_SECONDS},
+        )
+    if resp.status_code >= 400:
+        raise ValidationError(f"Failed to generate signed URL for private document ({resp.status_code})")
+    data = resp.json()
+    signed_path = data.get("signedURL") or data.get("signedUrl") or ""
+    if not signed_path:
+        raise ValidationError("Storage provider did not return a signed URL")
+    if signed_path.startswith("http://") or signed_path.startswith("https://"):
+        return signed_path
+    if not signed_path.startswith("/storage/v1"):
+        signed_path = f"/storage/v1{signed_path if signed_path.startswith('/') else '/' + signed_path}"
+    return f"{settings.SUPABASE_URL.rstrip('/')}{signed_path}"
+
+
 def read_url(object_path: str | None) -> str | None:
     """Turns a stored object path into a URL the client can fetch."""
     if not object_path:
@@ -89,8 +120,10 @@ def read_url(object_path: str | None) -> str | None:
         return object_path
     if settings.STORAGE_PROVIDER == "s3" and _require_s3():
         return _s3_read_url(object_path)
+    if _is_private_key(object_path):
+        return _supabase_signed_read_url(object_path)
     if settings.SUPABASE_URL:
-        return f"{settings.SUPABASE_URL}/storage/v1/object/public/{object_path}"
+        return f"{settings.SUPABASE_URL.rstrip('/')}/storage/v1/object/public/{object_path}"
     return object_path
 
 

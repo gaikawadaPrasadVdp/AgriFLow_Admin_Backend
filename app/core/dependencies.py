@@ -11,13 +11,14 @@ agriflow-web/supabase/functions/farmer-api (Master Plan §1.5 / §5).
 import uuid
 from typing import Annotated
 
-from fastapi import Depends, Query
+from fastapi import Depends, Query, Request
 from fastapi.security import OAuth2PasswordBearer
 from jose import JWTError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.core.config import settings
 from app.core.database import get_db
 from app.core.exceptions import ForbiddenError, UnauthorizedError
 from app.core.security import decode_token
@@ -55,12 +56,12 @@ ROLE_PERMISSIONS: dict[UserRole, set[str]] = {
         "crop.read",
         "visit.read", "visit.create", "visit.update",
         "seed.read", "seed_purchase.review",
-        "grain_sale.read", "grain_sale.review", "grain_sale.inspect", "grain_sale.pay",
+        "grain_sale.read", "grain_sale.inspect",
         "booking.read", "booking.review",
         "warehouse.read", "warehouse.manage",
         "procurement.manage",
         "market_rate.read",
-        "transaction.read", "transaction.create", "transaction.pay",
+        "transaction.read", "transaction.create",
         "notification.read.own",
         "dashboard.admin.read",
         "report.read",
@@ -75,6 +76,9 @@ SUPER_ADMIN_ONLY_PERMISSIONS: frozenset[str] = frozenset({
     "market_rate.manage",
     "bank_change.review",
     "warehouse.create",
+    "grain_sale.review",
+    "grain_sale.pay",
+    "transaction.pay",
 })
 
 ALL_PERMISSIONS: frozenset[str] = frozenset(
@@ -88,11 +92,14 @@ def role_has_permission(role: UserRole, permission: str) -> bool:
 
 
 async def get_current_user(
+    request: Request,
     token: Annotated[str | None, Depends(oauth2_scheme)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> User:
     if not token:
-        raise UnauthorizedError("Missing bearer token")
+        token = request.cookies.get(settings.AUTH_COOKIE_ACCESS_NAME)
+    if not token:
+        raise UnauthorizedError("Missing authentication token")
     try:
         payload = decode_token(token)
     except JWTError as exc:

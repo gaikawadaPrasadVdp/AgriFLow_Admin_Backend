@@ -15,7 +15,13 @@ from decimal import Decimal
 from sqlalchemy import String, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import ConflictError, InvalidStateTransitionError, NotFoundError, ValidationError
+from app.core.exceptions import (
+    ConflictError,
+    ForbiddenError,
+    InvalidStateTransitionError,
+    NotFoundError,
+    ValidationError,
+)
 from app.models.enums import (
     NotificationType,
     PaymentStatus,
@@ -95,7 +101,12 @@ async def list_transactions_for_actor(
 
 
 async def mark_transaction_paid(
-    db: AsyncSession, *, actor: User, transaction_id: uuid.UUID, description: str | None
+    db: AsyncSession,
+    *,
+    actor: User,
+    transaction_id: uuid.UUID,
+    description: str | None,
+    payment_reference: str | None = None,
 ) -> Transaction:
     result = await db.execute(
         select(Transaction).where(Transaction.id == transaction_id).with_for_update()
@@ -115,6 +126,8 @@ async def mark_transaction_paid(
     txn.status = TransactionStatus.COMPLETED
     if description:
         txn.description = description
+    if payment_reference and payment_reference.strip():
+        txn.transaction_id = payment_reference.strip()
 
     if txn.reference_type == TransactionReferenceType.SEED_PURCHASE and txn.reference_id:
         from app.models.seed import Seed
@@ -154,7 +167,11 @@ async def mark_transaction_paid(
     )
     await audit_service.record(
         db, actor_id=actor.id, action="transaction.pay", entity_type="transaction", entity_id=txn.id,
-        new_value={"status": txn.status.value, "amount": str(txn.amount)},
+        new_value={
+            "status": txn.status.value,
+            "amount": str(txn.amount),
+            "payment_reference": txn.transaction_id,
+        },
     )
     await db.flush()
     return txn
@@ -177,6 +194,8 @@ async def create_manual_transaction(
 ) -> Transaction:
     if status == TransactionStatus.FAILED:
         raise ValidationError("Manual billing entries cannot be created directly as failed")
+    if status == TransactionStatus.COMPLETED and actor.role != UserRole.SUPER_ADMIN:
+        raise ForbiddenError("Only Super Admin can record an already-completed payout")
 
     farmer = (
         await db.execute(select(User).where(User.id == farmer_id, User.role == UserRole.FARMER))

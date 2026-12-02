@@ -173,6 +173,7 @@ class TransactionCreateRequest(BaseModel):
 
 class TransactionPayRequest(BaseModel):
     description: str | None = None
+    payment_reference: str | None = None
 
 
 class PublicStatsResponse(BaseModel):

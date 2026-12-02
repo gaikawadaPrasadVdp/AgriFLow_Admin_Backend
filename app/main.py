@@ -14,6 +14,7 @@ from app.api.v1.router import api_router
 from app.core.config import settings
 from app.core.database import engine
 from app.core.logging import configure_logging, get_logger
+from app.middleware.csrf import CSRFMiddleware
 from app.middleware.error_handler import register_exception_handlers
 from app.middleware.metrics import MetricsMiddleware, metrics_endpoint
 from app.middleware.rate_limit import RateLimitMiddleware
@@ -53,6 +54,7 @@ app = FastAPI(
 )
 
 app.add_middleware(RateLimitMiddleware)
+app.add_middleware(CSRFMiddleware)
 app.add_middleware(RequestIDMiddleware)
 if settings.METRICS_ENABLED:
     app.add_middleware(MetricsMiddleware)

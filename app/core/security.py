@@ -162,9 +162,63 @@ def generate_opaque_refresh_token() -> str:
 
 
 def _sensitive_fernet() -> Fernet:
-    secret = settings.SENSITIVE_ENCRYPTION_KEY or settings.JWT_SECRET_KEY
+    secret = settings.SENSITIVE_ENCRYPTION_KEY
+    if not secret:
+        if settings.ENVIRONMENT == "production":
+            raise RuntimeError("SENSITIVE_ENCRYPTION_KEY must be configured in production")
+        secret = settings.JWT_SECRET_KEY
     key_bytes = hashlib.sha256(f"agriflow-aadhaar:{secret}".encode("utf-8")).digest()
     return Fernet(base64.urlsafe_b64encode(key_bytes))
+
+
+def set_auth_cookies(response: Any, *, access_token: str, refresh_token: str) -> None:
+    """Set HttpOnly access/refresh cookies and a double-submit CSRF cookie."""
+    is_prod = settings.ENVIRONMENT == "production"
+    samesite = settings.AUTH_COOKIE_SAMESITE.lower()
+    if samesite not in {"lax", "strict", "none"}:
+        samesite = "lax"
+    secure = is_prod or samesite == "none"
+    domain = settings.AUTH_COOKIE_DOMAIN or None
+
+    response.set_cookie(
+        key=settings.AUTH_COOKIE_ACCESS_NAME,
+        value=access_token,
+        max_age=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+        httponly=True,
+        secure=secure,
+        samesite=samesite,
+        path=settings.API_V1_PREFIX,
+        domain=domain,
+    )
+    response.set_cookie(
+        key=settings.AUTH_COOKIE_REFRESH_NAME,
+        value=refresh_token,
+        max_age=settings.REFRESH_TOKEN_EXPIRE_DAYS * 86400,
+        httponly=True,
+        secure=secure,
+        samesite=samesite,
+        path=settings.API_V1_PREFIX,
+        domain=domain,
+    )
+    csrf_token = secrets.token_urlsafe(32)
+    response.set_cookie(
+        key=settings.AUTH_COOKIE_CSRF_NAME,
+        value=csrf_token,
+        max_age=settings.REFRESH_TOKEN_EXPIRE_DAYS * 86400,
+        httponly=False,
+        secure=secure,
+        samesite=samesite,
+        path="/",
+        domain=domain,
+    )
+
+
+def clear_auth_cookies(response: Any) -> None:
+    """Clear HttpOnly auth cookies and CSRF cookie on logout."""
+    domain = settings.AUTH_COOKIE_DOMAIN or None
+    response.delete_cookie(key=settings.AUTH_COOKIE_ACCESS_NAME, path=settings.API_V1_PREFIX, domain=domain)
+    response.delete_cookie(key=settings.AUTH_COOKIE_REFRESH_NAME, path=settings.API_V1_PREFIX, domain=domain)
+    response.delete_cookie(key=settings.AUTH_COOKIE_CSRF_NAME, path="/", domain=domain)
 
 
 def encrypt_aadhaar(raw_aadhaar: str) -> str:

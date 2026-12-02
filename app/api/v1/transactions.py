@@ -70,6 +70,10 @@ async def pay_transaction(
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
     txn = await ledger_service.mark_transaction_paid(
-        db, actor=actor, transaction_id=transaction_id, description=body.description
+        db,
+        actor=actor,
+        transaction_id=transaction_id,
+        description=body.description,
+        payment_reference=body.payment_reference,
     )
     return SuccessResponse(data=TransactionPublic.model_validate(txn))
