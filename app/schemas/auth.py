@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, EmailStr, Field, field_validator
 
@@ -88,6 +89,7 @@ class UserPublic(ORMBase):
     role: UserRole
     status: UserStatus
     first_login: bool
+    preferred_language: str = "en"
     created_at: datetime
 
 
@@ -102,3 +104,4 @@ class TokenResponse(BaseModel):
 class UpdateProfileRequest(BaseModel):
     name: str | None = Field(default=None, min_length=2, max_length=255)
     email: EmailStr | None = None
+    preferred_language: Literal["en", "te", "hi"] | None = None

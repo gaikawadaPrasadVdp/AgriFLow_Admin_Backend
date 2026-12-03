@@ -11,7 +11,7 @@ import re
 import uuid
 from datetime import date, datetime, time
 from decimal import Decimal
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, PlainSerializer, field_validator
 
@@ -94,6 +94,7 @@ class FarmerUser(BaseModel):
     email: str | None
     role: UserRole
     status: UserStatus
+    preferred_language: str = "en"
 
 
 class FarmerProfileOut(BaseModel):
@@ -107,6 +108,7 @@ class FarmerProfileOut(BaseModel):
     date_of_birth: date | None = None
     masked_aadhaar: str | None = Field(default=None, description="Masked Aadhaar (XXXX-XXXX-1234)")
     status: UserStatus
+    preferred_language: str = "en"
     farm_name: str | None
     address: str | None
     village: str | None
@@ -171,6 +173,7 @@ class FarmerProfileUpdate(_Strict):
     gender: str | None = Field(default=None, max_length=20)
     date_of_birth: date | None = None
     aadhaar_number: str | None = Field(default=None, max_length=20)
+    preferred_language: Literal["en", "te", "hi"] | None = None
     farm_name: str | None = Field(default=None, max_length=100)
     address: str | None = None
     village: str | None = Field(default=None, max_length=100)

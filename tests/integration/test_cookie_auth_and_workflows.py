@@ -23,6 +23,18 @@ async def test_browser_cookie_auth_csrf_and_refresh_flow(fake_redis, active_farm
         assert me_resp.status_code == 200
         assert me_resp.json()["data"]["id"] == str(active_farmer.id)
 
+        # 2.5 Language preference persistence via PATCH /farmer/profile and GET /users/me
+        lang_resp = await ac.patch(
+            "/api/v1/farmer/profile",
+            headers={"X-CSRF-Token": csrf},
+            json={"preferred_language": "te"},
+        )
+        assert lang_resp.status_code == 200, lang_resp.text
+        assert lang_resp.json()["data"]["preferred_language"] == "te"
+        me_lang = await ac.get("/api/v1/users/me")
+        assert me_lang.status_code == 200
+        assert me_lang.json()["data"]["preferred_language"] == "te"
+
         # 3. Cookie-authenticated state-changing POST without X-CSRF-Token -> 403 CSRF_INVALID
         csrf_fail = await ac.post(
             "/api/v1/farmer/crops",

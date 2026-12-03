@@ -145,5 +145,7 @@ async def update_me(body: UpdateProfileRequest, user: ActiveUser, db: Annotated[
         user.name = body.name
     if body.email:
         user.email = body.email
+    if body.preferred_language:
+        user.preferred_language = body.preferred_language
     await db.flush()
     return SuccessResponse(data=UserPublic.model_validate(user))

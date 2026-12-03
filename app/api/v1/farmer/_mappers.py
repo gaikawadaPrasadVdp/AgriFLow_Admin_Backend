@@ -59,6 +59,7 @@ def profile_out(
         date_of_birth=getattr(p, "date_of_birth", None) if p else None,
         masked_aadhaar=mask_aadhaar(getattr(p, "aadhaar_number", None)) if p else None,
         status=user.status,
+        preferred_language=getattr(user, "preferred_language", "en") or "en",
         farm_name=p.farm_name if p else None,
         address=p.address if p else None,
         village=p.village if p else None,

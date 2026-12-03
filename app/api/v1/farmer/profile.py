@@ -18,7 +18,7 @@ from app.services import audit_service, farmer_service
 
 router = APIRouter(prefix="/profile", tags=["farmer · profile"])
 
-USER_FIELDS = {"name", "email"}
+USER_FIELDS = {"name", "email", "preferred_language"}
 
 
 async def _load(db: AsyncSession, farmer: User) -> FarmerProfile:

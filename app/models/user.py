@@ -43,6 +43,9 @@ class User(Base, UUIDPKMixin, TimestampMixin):
         default=UserStatus.PENDING,
     )
     first_login: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    preferred_language: Mapped[str] = mapped_column(
+        String(8), default="en", server_default="en", nullable=False
+    )
 
     # Bridge column for the legacy `users.id BIGSERIAL` during cutover
     # (Master Plan §6). Nullable; only populated for accounts migrated
