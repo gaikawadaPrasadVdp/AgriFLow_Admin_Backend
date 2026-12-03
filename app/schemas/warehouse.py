@@ -64,6 +64,7 @@ class BookingCreate(BaseModel):
     delivery_address: str = Field(min_length=4)
     grain_type: str = Field(min_length=2, max_length=80)
     quantity_kg: Decimal = Field(gt=0, max_digits=14, decimal_places=2)
+    crop_id: uuid.UUID | None = None
     grain_sale_id: uuid.UUID | None = None
     notes: str | None = None
 
@@ -73,6 +74,7 @@ class BookingPublic(ORMBase):
     farmer_id: uuid.UUID
     warehouse_id: uuid.UUID
     warehouse_slot_id: uuid.UUID | None
+    crop_id: uuid.UUID | None = None
     grain_sale_id: uuid.UUID | None
     booking_date: date
     slot_time: str | None = None
@@ -84,6 +86,12 @@ class BookingPublic(ORMBase):
 
 class BookingStatusUpdate(BaseModel):
     status: BookingStatus
+    notes: str | None = None
+
+
+class BookingReschedule(BaseModel):
+    booking_date: date
+    warehouse_slot_id: uuid.UUID | None = None
     notes: str | None = None
 
 

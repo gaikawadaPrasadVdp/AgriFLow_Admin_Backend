@@ -35,6 +35,7 @@ async def book_slot(
         delivery_address=body.delivery_address,
         grain_type=body.grain_type,
         quantity_kg=body.quantity_kg,
+        crop_id=body.crop_id,
         grain_sale_id=body.grain_sale_id,
         vehicle_number=body.vehicle_number,
         notes=body.notes,

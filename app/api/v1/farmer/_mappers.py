@@ -226,6 +226,7 @@ def slot_out(slot: WarehouseSlot) -> s.SlotOut:
 def booking_out(b: BookingSlot, warehouse: Warehouse | None, slot: WarehouseSlot | None) -> s.BookingOut:
     return s.BookingOut(
         id=b.id,
+        crop_id=getattr(b, "crop_id", None),
         grain_type=b.grain_type,
         quantity_kg=Decimal(b.quantity_kg),
         booking_date=b.booking_date,

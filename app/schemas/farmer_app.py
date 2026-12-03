@@ -459,6 +459,7 @@ class BookSlotIn(BaseModel):
     quantity_kg: Decimal = Field(gt=0, le=10000000)
     booking_date: date
     delivery_address: str = Field(min_length=4)
+    crop_id: uuid.UUID | None = None
     grain_sale_id: uuid.UUID | None = None
     vehicle_number: str | None = Field(default=None, max_length=30)
     notes: str | None = None
@@ -479,6 +480,7 @@ class WarehouseBrief(BaseModel):
 
 class BookingOut(BaseModel):
     id: uuid.UUID
+    crop_id: uuid.UUID | None = None
     grain_type: str
     quantity_kg: Number
     booking_date: date

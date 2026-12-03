@@ -101,6 +101,9 @@ class BookingSlot(Base, UUIDPKMixin, CreatedAtOnlyMixin):
     farmer_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id"), nullable=False, index=True
     )
+    crop_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("crops.id"), nullable=True, index=True
+    )
     grain_sale_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("grain_sales.id"), nullable=True
     )

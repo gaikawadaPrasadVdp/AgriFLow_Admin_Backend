@@ -31,7 +31,7 @@ from app.core.exceptions import (
     NotFoundError,
     ValidationError,
 )
-from app.models.enums import BookingStatus, NotificationType, UserRole
+from app.models.enums import BookingStatus, CropStage, CropStatus, NotificationType, UserRole
 from app.models.user import User
 from app.models.warehouse import BookingSlot, Warehouse, WarehouseInventory, WarehouseSlot
 from app.schemas.common import PageParams
@@ -86,6 +86,7 @@ async def create_booking(
     delivery_address: str,
     grain_type: str,
     quantity_kg: Decimal,
+    crop_id: uuid.UUID | None = None,
     grain_sale_id: uuid.UUID | None,
     vehicle_number: str | None = None,
     notes: str | None,
@@ -101,6 +102,37 @@ async def create_booking(
 
     if quantity_kg <= Decimal("0"):
         raise ValidationError("quantity_kg must be greater than zero")
+
+    if crop_id is not None:
+        from app.models.crop import Crop
+
+        crop = (
+            await db.execute(
+                select(Crop).where(
+                    Crop.id == crop_id,
+                    Crop.farmer_id == farmer.id,
+                    Crop.deleted_at.is_(None),
+                )
+            )
+        ).scalar_one_or_none()
+        if crop is None:
+            raise NotFoundError("Crop not found")
+        if crop.stage != CropStage.HARVEST and crop.status != CropStatus.HARVESTED:
+            raise ValidationError(
+                "Only harvest-ready crops can be booked for a collection slot.",
+                details={"crop_id": str(crop_id), "stage": str(crop.stage.value), "status": str(crop.status.value)},
+            )
+        existing_crop_booking = (
+            await db.execute(
+                select(BookingSlot.id).where(
+                    BookingSlot.farmer_id == farmer.id,
+                    BookingSlot.crop_id == crop_id,
+                    BookingSlot.status.in_([BookingStatus.PENDING, BookingStatus.CONFIRMED]),
+                )
+            )
+        ).scalar_one_or_none()
+        if existing_crop_booking is not None:
+            raise ConflictError("An active harvest slot booking already exists for this crop.")
 
     if grain_sale_id is not None:
         from app.models.grain import GrainSale
@@ -193,6 +225,7 @@ async def create_booking(
     # 4. Create booking linked to the physical warehouse (and optional manager slot if provided).
     booking = BookingSlot(
         farmer_id=farmer.id,
+        crop_id=crop_id,
         grain_sale_id=grain_sale_id,
         warehouse_id=warehouse_id,
         warehouse_slot_id=warehouse_slot_id,
@@ -403,6 +436,88 @@ async def update_booking_status(
         entity_id=booking.id,
         old_value={"status": old_status.value},
         new_value={"status": new_status.value},
+    )
+    await db.flush()
+    return booking
+
+
+async def reschedule_booking(
+    db: AsyncSession,
+    *,
+    actor: User,
+    booking_id: uuid.UUID,
+    booking_date: date,
+    warehouse_slot_id: uuid.UUID | None = None,
+    notes: str | None = None,
+) -> BookingSlot:
+    today = date.today()
+    if booking_date < today:
+        raise ValidationError("New booking_date cannot be in the past")
+
+    result = await db.execute(select(BookingSlot).where(BookingSlot.id == booking_id).with_for_update())
+    booking = result.scalar_one_or_none()
+    if booking is None:
+        raise NotFoundError("Booking not found")
+
+    await region_scope.ensure_farmer_in_actor_region(db, actor=actor, farmer_id=booking.farmer_id)
+
+    if booking.status not in {BookingStatus.PENDING, BookingStatus.CONFIRMED}:
+        raise InvalidStateTransitionError(
+            f"Cannot reschedule a booking in status {booking.status.value}",
+            details={"status": booking.status.value},
+        )
+
+    old_date = booking.booking_date
+    old_slot_id = booking.warehouse_slot_id
+
+    if old_slot_id and old_slot_id != warehouse_slot_id:
+        old_slot = (
+            await db.execute(select(WarehouseSlot).where(WarehouseSlot.id == old_slot_id).with_for_update())
+        ).scalar_one_or_none()
+        if old_slot:
+            old_slot.booked_kg = max(Decimal("0"), Decimal(old_slot.booked_kg) - Decimal(booking.quantity_kg))
+            old_slot.current_booking_count = max(0, old_slot.current_booking_count - 1)
+
+    if warehouse_slot_id is not None and warehouse_slot_id != old_slot_id:
+        new_slot = (
+            await db.execute(select(WarehouseSlot).where(WarehouseSlot.id == warehouse_slot_id).with_for_update())
+        ).scalar_one_or_none()
+        if new_slot is None or new_slot.warehouse_id != booking.warehouse_id:
+            raise NotFoundError("Warehouse slot not found")
+        if new_slot.status not in BOOKABLE_SLOT_STATUSES:
+            raise ConflictError("Selected slot is no longer accepting bookings")
+        if new_slot.slot_date != booking_date:
+            raise ValidationError("booking_date must match the selected slot's date")
+        if new_slot.current_booking_count >= new_slot.max_bookings:
+            raise CapacityExceededError("Selected time slot has reached its booking limit")
+        remaining = Decimal(new_slot.capacity_kg) - Decimal(new_slot.booked_kg)
+        if Decimal(booking.quantity_kg) > remaining:
+            raise CapacityExceededError(f"Only {remaining} kg remaining in selected slot")
+        new_slot.booked_kg += Decimal(booking.quantity_kg)
+        new_slot.current_booking_count += 1
+
+    booking.booking_date = booking_date
+    booking.warehouse_slot_id = warehouse_slot_id
+    if notes:
+        booking.notes = notes
+
+    await notification_service.notify_user(
+        db,
+        user_id=booking.farmer_id,
+        title="Booking rescheduled",
+        message=f"Your {booking.grain_type} collection slot was rescheduled to {booking_date}.",
+        type_=NotificationType.INFO,
+        reference_type="booking_slot",
+        reference_id=booking.id,
+    )
+    await audit_service.record(
+        db,
+        actor_id=actor.id,
+        action="booking.reschedule",
+        entity_type="booking_slot",
+        entity_id=booking.id,
+        old_value={"booking_date": str(old_date), "warehouse_slot_id": str(old_slot_id)},
+        new_value={"booking_date": str(booking_date), "warehouse_slot_id": str(warehouse_slot_id)},
     )
     await db.flush()
     return booking

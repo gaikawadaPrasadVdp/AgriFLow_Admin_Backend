@@ -10,7 +10,7 @@ from app.core.dependencies import Pagination, require_any_permission, require_pe
 from app.schemas.common import PaginatedResponse, SuccessResponse
 from app.schemas.common import Pagination as PaginationSchema
 from app.schemas.grain import BookingInspectionRequest, CropInspectionPublic
-from app.schemas.warehouse import BookingCreate, BookingPublic, BookingStatusUpdate
+from app.schemas.warehouse import BookingCreate, BookingPublic, BookingReschedule, BookingStatusUpdate
 from app.services import booking_service, grain_sale_service
 
 router = APIRouter(prefix="/bookings", tags=["bookings"])
@@ -35,6 +35,7 @@ async def create_booking(
         delivery_address=body.delivery_address,
         grain_type=body.grain_type,
         quantity_kg=body.quantity_kg,
+        crop_id=body.crop_id,
         grain_sale_id=body.grain_sale_id,
         notes=body.notes,
     )
@@ -67,6 +68,24 @@ async def update_booking_status(
 ):
     booking = await booking_service.update_booking_status(
         db, actor=actor, booking_id=booking_id, new_status=body.status, notes=body.notes
+    )
+    return SuccessResponse(data=BookingPublic.model_validate(booking))
+
+
+@router.patch("/{booking_id}/reschedule", response_model=SuccessResponse[BookingPublic])
+async def reschedule_booking(
+    booking_id: uuid.UUID,
+    body: BookingReschedule,
+    actor: Annotated[object, Depends(require_permission("booking.review"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    booking = await booking_service.reschedule_booking(
+        db,
+        actor=actor,
+        booking_id=booking_id,
+        booking_date=body.booking_date,
+        warehouse_slot_id=body.warehouse_slot_id,
+        notes=body.notes,
     )
     return SuccessResponse(data=BookingPublic.model_validate(booking))
 
