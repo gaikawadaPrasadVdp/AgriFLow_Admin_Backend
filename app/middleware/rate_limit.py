@@ -63,9 +63,10 @@ def _principal(request: Request, client_ip: str) -> str:
     behind one public IP, and an IP-keyed limit would make them share
     one allowance."""
     header = request.headers.get("authorization", "")
-    if header.lower().startswith("bearer "):
+    token = header[7:] if header.lower().startswith("bearer ") else request.cookies.get(settings.AUTH_COOKIE_ACCESS_NAME)
+    if token:
         try:
-            sub = decode_token(header[7:]).get("sub")
+            sub = decode_token(token).get("sub")
             if sub:
                 return f"user:{sub}"
         except JWTError:
@@ -83,13 +84,17 @@ def _buckets(request: Request, principal: str, client_ip: str) -> list[tuple[str
     ]
     if path.endswith("/auth/login"):
         buckets.append((f"login:{client_ip}", settings.RATE_LIMIT_LOGIN_PER_MIN, LOGIN_WINDOW))
-    if "/auth/" in path:
+    if "/auth/" in path and not path.endswith("/auth/logout"):
         buckets.append((f"auth:{client_ip}", settings.RATE_LIMIT_AUTH_PER_15MIN, AUTH_WINDOW))
     if "/uploads" in path:
         buckets.append((f"upload:{principal}", settings.RATE_LIMIT_UPLOAD_PER_15MIN, UPLOAD_WINDOW))
     if "/admin/" in path or "/managers" in path:
         buckets.append((f"admin:{principal}", settings.RATE_LIMIT_ADMIN_PER_5MIN, ADMIN_WINDOW))
-    if request.method in ("POST", "PATCH", "PUT", "DELETE"):
+    if (
+        request.method in ("POST", "PATCH", "PUT", "DELETE")
+        and not path.endswith("/auth/logout")
+        and not path.endswith("/events/ticket")
+    ):
         buckets.append((f"write:{principal}", settings.RATE_LIMIT_WRITE_PER_5MIN, WRITE_WINDOW))
     return buckets
 
