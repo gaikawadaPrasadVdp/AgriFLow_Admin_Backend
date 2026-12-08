@@ -83,6 +83,16 @@ async def list_bank_change_requests(
     )
 
 
+@router.get("/bank-change-requests/{request_id}", response_model=SuccessResponse[BankChangeRequestPublic])
+async def get_bank_change_request(
+    request_id: uuid.UUID,
+    _: Annotated[object, Depends(require_permission("bank_change.review"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    req = await farmer_service.get_bank_change_request(db, request_id=request_id)
+    return SuccessResponse(data=BankChangeRequestPublic.model_validate(req))
+
+
 @router.patch("/bank-change-requests/{request_id}", response_model=SuccessResponse[BankChangeRequestPublic])
 async def review_bank_change(
     request_id: uuid.UUID,
@@ -159,7 +169,7 @@ async def list_farmer_documents(
 @router.post("/{farmer_id}/documents", response_model=SuccessResponse[FarmerDocumentView], status_code=201)
 async def upload_farmer_document(
     farmer_id: uuid.UUID,
-    actor: Annotated[object, Depends(require_permission("farmer.create"))],
+    actor: Annotated[object, Depends(require_permission("farmer.update"))],
     db: Annotated[AsyncSession, Depends(get_db)],
     file: UploadFile = File(...),
     doc_type: DocumentType = Form(...),
@@ -203,7 +213,7 @@ async def reveal_farmer_bank_details(
 async def update_farmer(
     farmer_id: uuid.UUID,
     body: FarmerAdminUpdateRequest,
-    actor: Annotated[object, Depends(require_permission("farmer.create"))],
+    actor: Annotated[object, Depends(require_permission("farmer.update"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
     farmer = await farmer_service.update_farmer_by_admin(

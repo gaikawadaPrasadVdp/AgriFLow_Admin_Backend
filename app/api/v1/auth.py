@@ -5,39 +5,30 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.database import get_db
-from app.core.dependencies import ActiveUser, CurrentUser
-from app.core.exceptions import UnauthorizedError
+from app.core.dependencies import ActiveUser, CurrentUser, require_permission
+from app.core.exceptions import ServiceUnavailableError, UnauthorizedError
 from app.core.security import clear_auth_cookies, set_auth_cookies, verify_csrf_for_cookie_refresh
+from app.models.user import User
 from app.schemas.auth import (
     ChangePasswordRequest,
     ForgotPasswordResetRequest,
     ForgotPasswordStartRequest,
     LoginRequest,
+    LogoutRequest,
+    NotificationPreferencesPublic,
+    NotificationPreferencesUpdate,
     OtpIssueResponse,
     OtpSendRequest,
     OtpVerifyRequest,
     RefreshRequest,
-    RegisterRequest,
     TokenResponse,
     UpdateProfileRequest,
     UserPublic,
 )
 from app.schemas.common import MessageResponse, SuccessResponse
-from app.services import auth_service, otp_service
+from app.services import auth_service, otp_service, push_service, sms_service
 
 router = APIRouter(prefix="/auth", tags=["auth"])
-
-
-@router.post("/register", response_model=SuccessResponse[UserPublic], status_code=201)
-async def register(body: RegisterRequest, db: Annotated[AsyncSession, Depends(get_db)]):
-    if settings.REQUIRE_REGISTRATION_OTP or body.otp is not None:
-        await otp_service.require_valid(
-            phone=body.phone, code=body.otp or "", purpose=otp_service.PURPOSE_REGISTRATION
-        )
-    user = await auth_service.register_farmer(
-        db, name=body.name, phone=body.phone, email=body.email, password=body.password
-    )
-    return SuccessResponse(data=UserPublic.model_validate(user), message="Registration submitted — awaiting approval")
 
 
 @router.post("/login", response_model=SuccessResponse[TokenResponse])
@@ -77,7 +68,14 @@ async def refresh(
 
 
 @router.post("/logout", response_model=MessageResponse)
-async def logout(user: CurrentUser, response: Response, db: Annotated[AsyncSession, Depends(get_db)]):
+async def logout(
+    user: CurrentUser,
+    response: Response,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    body: LogoutRequest | None = Body(default=None),
+):
+    if body and body.fcm_token:
+        await push_service.unregister_token(db, user_id=user.id, fcm_token=body.fcm_token)
     await auth_service.logout_user(db, user=user)
     clear_auth_cookies(response)
     return MessageResponse(message="Logged out")
@@ -149,3 +147,41 @@ async def update_me(body: UpdateProfileRequest, user: ActiveUser, db: Annotated[
         user.preferred_language = body.preferred_language
     await db.flush()
     return SuccessResponse(data=UserPublic.model_validate(user))
+
+
+@users_router.get(
+    "/me/notification-preferences",
+    response_model=SuccessResponse[NotificationPreferencesPublic],
+)
+async def get_notification_preferences(
+    user: Annotated[User, Depends(require_permission("dashboard.admin.read"))],
+):
+    return SuccessResponse(
+        data=NotificationPreferencesPublic(
+            sms_low_stock_alerts_enabled=user.sms_low_stock_alerts_enabled,
+            sms_alerts_available=sms_service.low_stock_alerts_available(),
+        )
+    )
+
+
+@users_router.patch(
+    "/me/notification-preferences",
+    response_model=SuccessResponse[NotificationPreferencesPublic],
+)
+async def update_notification_preferences(
+    body: NotificationPreferencesUpdate,
+    user: Annotated[User, Depends(require_permission("dashboard.admin.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    if body.sms_low_stock_alerts_enabled and not sms_service.low_stock_alerts_available():
+        raise ServiceUnavailableError(
+            "SMS alerts are unavailable until an SMS provider is configured on the server"
+        )
+    user.sms_low_stock_alerts_enabled = body.sms_low_stock_alerts_enabled
+    await db.flush()
+    return SuccessResponse(
+        data=NotificationPreferencesPublic(
+            sms_low_stock_alerts_enabled=user.sms_low_stock_alerts_enabled,
+            sms_alerts_available=sms_service.low_stock_alerts_available(),
+        )
+    )

@@ -107,6 +107,10 @@ async def mark_transaction_paid(
     transaction_id: uuid.UUID,
     description: str | None,
     payment_reference: str | None = None,
+    payment_method: str = "cash",
+    upi_id: str | None = None,
+    reference_number: str | None = None,
+    payment_proof_path: str | None = None,
 ) -> Transaction:
     result = await db.execute(
         select(Transaction).where(Transaction.id == transaction_id).with_for_update()
@@ -124,6 +128,10 @@ async def mark_transaction_paid(
         )
 
     txn.status = TransactionStatus.COMPLETED
+    txn.payment_method = payment_method
+    txn.upi_id = upi_id
+    txn.transaction_id = reference_number
+    txn.payment_proof_path = payment_proof_path
     if description:
         txn.description = description
     if payment_reference and payment_reference.strip():
@@ -171,6 +179,9 @@ async def mark_transaction_paid(
             "status": txn.status.value,
             "amount": str(txn.amount),
             "payment_reference": txn.transaction_id,
+            "payment_method": payment_method,
+            "reference_number": reference_number,
+            "has_payment_proof": payment_proof_path is not None,
         },
     )
     await db.flush()

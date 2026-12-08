@@ -101,5 +101,7 @@ async def inspect_booking(
         db, inspector=inspector, booking_id=booking_id,
         good_quantity_kg=body.good_quantity_kg, bad_quantity_kg=body.bad_quantity_kg,
         rejection_reason=body.rejection_reason, notes=body.notes,
+        moisture_percentage=body.moisture_percentage,
+        storage_location=body.storage_location,
     )
     return SuccessResponse(data=CropInspectionPublic.model_validate(inspection))

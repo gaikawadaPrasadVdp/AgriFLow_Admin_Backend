@@ -2,7 +2,7 @@ import uuid
 from decimal import Decimal
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -15,7 +15,8 @@ from app.models.user import User
 from app.models.warehouse import BookingSlot, Warehouse, WarehouseSlot
 from app.schemas import farmer_app as s
 from app.schemas.common import MessageResponse, PaginatedResponse, SuccessResponse
-from app.services import booking_service, grain_sale_service, market_rate_service
+from app.schemas.grain import ProcurementReceiptPublic
+from app.services import booking_service, grain_sale_service, market_rate_service, receipt_service
 
 router = APIRouter(prefix="/grain-sales", tags=["farmer · grain sales"])
 
@@ -145,3 +146,29 @@ async def cancel_offer(
 ):
     await grain_sale_service.cancel_own_grain_sale(db, farmer=farmer, sale_id=sale_id)
     return MessageResponse(message="Grain sale offer cancelled")
+
+
+@router.get("/offers/{sale_id}/receipt", response_model=SuccessResponse[ProcurementReceiptPublic])
+async def get_offer_receipt(
+    sale_id: uuid.UUID,
+    farmer: Annotated[User, Depends(require_farmer("grain_sale.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    data = await receipt_service.build_procurement_receipt_data(db, actor=farmer, sale_id=sale_id)
+    return SuccessResponse(data=ProcurementReceiptPublic(**data))
+
+
+@router.get("/offers/{sale_id}/receipt/pdf")
+async def download_offer_receipt_pdf(
+    sale_id: uuid.UUID,
+    farmer: Annotated[User, Depends(require_farmer("grain_sale.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    data = await receipt_service.build_procurement_receipt_data(db, actor=farmer, sale_id=sale_id)
+    pdf_bytes = receipt_service.render_procurement_receipt_pdf(data)
+    filename = f"{data['receipt_number']}.pdf"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )

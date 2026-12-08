@@ -81,6 +81,10 @@ class RefreshRequest(BaseModel):
     refresh_token: str | None = None
 
 
+class LogoutRequest(BaseModel):
+    fcm_token: str | None = Field(default=None, max_length=4096)
+
+
 class UserPublic(ORMBase):
     id: uuid.UUID
     name: str
@@ -105,3 +109,12 @@ class UpdateProfileRequest(BaseModel):
     name: str | None = Field(default=None, min_length=2, max_length=255)
     email: EmailStr | None = None
     preferred_language: Literal["en", "te", "hi"] | None = None
+
+
+class NotificationPreferencesPublic(BaseModel):
+    sms_low_stock_alerts_enabled: bool
+    sms_alerts_available: bool
+
+
+class NotificationPreferencesUpdate(BaseModel):
+    sms_low_stock_alerts_enabled: bool

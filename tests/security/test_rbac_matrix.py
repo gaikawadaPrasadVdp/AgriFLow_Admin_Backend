@@ -53,7 +53,6 @@ ENDPOINTS: list[tuple[str, str, set[str], dict | None]] = [
         {"name": "Test User", "phone": "9990001111", "topic": "General", "message": "Hello from RBAC test"},
     ),
     ("POST", "/api/v1/auth/login", {ANON, *ALL_ROLES}, {"phone": "0", "password": "x"}),
-    ("POST", "/api/v1/auth/register", {ANON, *ALL_ROLES}, None),
     ("POST", "/api/v1/auth/refresh", {ANON, *ALL_ROLES}, {"refresh_token": "x"}),
     ("POST", "/api/v1/auth/send-otp", {ANON, *ALL_ROLES}, {"phone": "9990001111"}),
     ("POST", "/api/v1/auth/verify-otp", {ANON, *ALL_ROLES}, {"phone": "9990001111", "code": "000000"}),
@@ -78,6 +77,13 @@ ENDPOINTS: list[tuple[str, str, set[str], dict | None]] = [
     ("GET", "/api/v1/notifications/unread-count", set(ALL_ROLES), None),
     ("PATCH", "/api/v1/notifications/read-all", set(ALL_ROLES), None),
     ("PATCH", f"/api/v1/notifications/{_ID}/read", set(ALL_ROLES), None),
+    (
+        "POST",
+        "/api/v1/notifications/fcm-token",
+        set(ALL_ROLES),
+        {"fcm_token": "fcm-rbac-sample-token-1234567890", "device_type": "android"},
+    ),
+    ("DELETE", "/api/v1/notifications/fcm-token", set(ALL_ROLES), None),
     ("POST", "/api/v1/events/ticket", set(ALL_ROLES), None),
     ("POST", "/api/v1/uploads/presign", set(ALL_ROLES), None),
     ("POST", "/api/v1/uploads", set(ALL_ROLES), None),
@@ -104,6 +110,8 @@ ENDPOINTS: list[tuple[str, str, set[str], dict | None]] = [
     ("GET", "/api/v1/seed-purchases", set(ALL_ROLES), None),
     ("POST", "/api/v1/seed-purchases", {FARMER, SUPER_ADMIN}, {"seed_id": _ID, "quantity_kg": "1"}),
     ("GET", "/api/v1/grain-sales", set(ALL_ROLES), None),
+    ("GET", f"/api/v1/grain-sales/{_ID}/receipt", set(ALL_ROLES), None),
+    ("GET", f"/api/v1/grain-sales/{_ID}/receipt/pdf", set(ALL_ROLES), None),
     (
         "POST",
         "/api/v1/grain-sales",
@@ -139,7 +147,7 @@ ENDPOINTS: list[tuple[str, str, set[str], dict | None]] = [
     (
         "POST",
         "/api/v1/farmers",
-        {MANAGER, SUPER_ADMIN},
+        {SUPER_ADMIN},
         {"name": "New Farmer", "phone": "9998887777", "password": "testpass123"},
     ),
     ("PATCH", f"/api/v1/farmers/{_ID}/approval", {MANAGER, SUPER_ADMIN}, {"status": "active"}),
@@ -149,14 +157,14 @@ ENDPOINTS: list[tuple[str, str, set[str], dict | None]] = [
         "POST",
         "/api/v1/farm-visits",
         {MANAGER, SUPER_ADMIN},
-        {"crop_id": _ID, "visit_month": 1, "scheduled_date": "2026-01-01"},
+        {"crop_id": _ID, "visit_month": 1, "scheduled_date": "2099-01-01"},
     ),
     ("POST", "/api/v1/farm-visits/reminders", {MANAGER, SUPER_ADMIN}, None),
     (
         "PATCH",
         f"/api/v1/farm-visits/{_ID}/schedule",
         {MANAGER, SUPER_ADMIN},
-        {"scheduled_date": "2026-01-01"},
+        {"scheduled_date": "2099-01-01"},
     ),
     (
         "PATCH",
@@ -216,12 +224,44 @@ ENDPOINTS: list[tuple[str, str, set[str], dict | None]] = [
     ),
     ("GET", f"/api/v1/warehouses/{_ID}", {MANAGER, SUPER_ADMIN}, None),
     ("PATCH", f"/api/v1/warehouses/{_ID}", {MANAGER, SUPER_ADMIN}, {"name": "W-Updated"}),
+    ("GET", "/api/v1/visitors/analytics", {MANAGER, SUPER_ADMIN}, None),
+    (
+        "POST",
+        "/api/v1/visitors",
+        {MANAGER, SUPER_ADMIN},
+        {
+            "visitor_name": "Audit Guest",
+            "contact_number": "9991112222",
+            "purpose": "audit",
+            "visit_datetime": "2026-12-07T10:00:00Z",
+        },
+    ),
+    ("GET", "/api/v1/visitors", {MANAGER, SUPER_ADMIN}, None),
+    ("GET", f"/api/v1/visitors/{_ID}", {MANAGER, SUPER_ADMIN}, None),
+    ("PATCH", f"/api/v1/visitors/{_ID}", {MANAGER, SUPER_ADMIN}, {"status": "checked_in"}),
     ("GET", f"/api/v1/warehouses/{_ID}/inventory", {MANAGER, SUPER_ADMIN}, None),
     (
         "POST",
         f"/api/v1/warehouses/{_ID}/inventory",
         {MANAGER, SUPER_ADMIN},
         {"grain_type": "Rice", "quantity_kg": "10"},
+    ),
+    ("GET", "/api/v1/warehouses/batches", {MANAGER, SUPER_ADMIN}, None),
+    ("GET", "/api/v1/warehouses/low-stock", {MANAGER, SUPER_ADMIN}, None),
+    ("GET", f"/api/v1/warehouses/batches/{_ID}", {MANAGER, SUPER_ADMIN}, None),
+    (
+        "POST",
+        f"/api/v1/warehouses/batches/{_ID}/adjust",
+        {MANAGER, SUPER_ADMIN},
+        {"movement_type": "outbound", "quantity_kg": "1", "reason": "RBAC check"},
+    ),
+    ("GET", f"/api/v1/warehouses/batches/{_ID}/movements", {MANAGER, SUPER_ADMIN}, None),
+    ("GET", f"/api/v1/warehouses/{_ID}/batches", {MANAGER, SUPER_ADMIN}, None),
+    (
+        "POST",
+        f"/api/v1/warehouses/{_ID}/batches",
+        {MANAGER, SUPER_ADMIN},
+        {"grain_type": "Rice", "quality_grade": "A", "quantity_kg": "10"},
     ),
     (
         "POST",
@@ -257,6 +297,7 @@ ENDPOINTS: list[tuple[str, str, set[str], dict | None]] = [
         {"new_password": "brandnewpass123"},
     ),
     ("GET", "/api/v1/farmers/bank-change-requests", {SUPER_ADMIN}, None),
+    ("GET", f"/api/v1/farmers/bank-change-requests/{_ID}", {SUPER_ADMIN}, None),
     ("GET", f"/api/v1/farmers/{_ID}/bank-details", {SUPER_ADMIN}, None),
     (
         "PATCH",
@@ -271,6 +312,16 @@ ENDPOINTS: list[tuple[str, str, set[str], dict | None]] = [
     ("DELETE", f"/api/v1/seeds/{_ID}/warehouses/{_ID}", {SUPER_ADMIN}, None),
     ("POST", "/api/v1/warehouses", {SUPER_ADMIN}, {"name": "W", "address": "addr", "total_capacity_kg": "100"}),
     ("DELETE", f"/api/v1/warehouses/{_ID}", {SUPER_ADMIN}, None),
+    ("GET", "/api/v1/sales/reports/summary", {SUPER_ADMIN}, None),
+    (
+        "POST",
+        "/api/v1/sales",
+        {SUPER_ADMIN},
+        {"batch_id": _ID, "buyer_name": "Buyer Co", "quantity_kg": "10", "selling_price_per_kg": "40"},
+    ),
+    ("GET", "/api/v1/sales", {SUPER_ADMIN}, None),
+    ("GET", f"/api/v1/sales/{_ID}", {SUPER_ADMIN}, None),
+    ("PATCH", f"/api/v1/sales/{_ID}/status", {SUPER_ADMIN}, {"status": "completed"}),
     (
         "POST",
         "/api/v1/market-rates",
@@ -350,6 +401,8 @@ ENDPOINTS: list[tuple[str, str, set[str], dict | None]] = [
     ),
     ("GET", f"/api/v1/farmer/grain-sales/offers/{_ID}", {FARMER}, None),
     ("DELETE", f"/api/v1/farmer/grain-sales/offers/{_ID}", {FARMER}, None),
+    ("GET", f"/api/v1/farmer/grain-sales/offers/{_ID}/receipt", {FARMER}, None),
+    ("GET", f"/api/v1/farmer/grain-sales/offers/{_ID}/receipt/pdf", {FARMER}, None),
     ("GET", "/api/v1/farmer/notifications", {FARMER}, None),
     ("GET", "/api/v1/farmer/notifications/unread-count", {FARMER}, None),
     ("PATCH", f"/api/v1/farmer/notifications/{_ID}/read", {FARMER}, None),
@@ -468,6 +521,9 @@ async def test_every_route_is_covered():
             .replace("{slot_id}", "{id}")
             .replace("{transaction_id}", "{id}")
             .replace("{crop_id}", "{id}")
+            .replace("{batch_id}", "{id}")
+            .replace("{order_id}", "{id}")
+            .replace("{visitor_id}", "{id}")
         )
         for method in operations:
             pair = (method.upper(), template)

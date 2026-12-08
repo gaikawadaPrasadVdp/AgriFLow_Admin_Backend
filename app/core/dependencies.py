@@ -52,7 +52,7 @@ ROLE_PERMISSIONS: dict[UserRole, set[str]] = {
         "device.register.own",
     },
     UserRole.MANAGER: {
-        "farmer.read", "farmer.create", "farmer.approve",
+        "farmer.read", "farmer.update", "farmer.approve",
         "crop.read",
         "visit.read", "visit.create", "visit.update",
         "seed.read", "seed_purchase.review",
@@ -60,11 +60,13 @@ ROLE_PERMISSIONS: dict[UserRole, set[str]] = {
         "booking.read", "booking.review",
         "warehouse.read", "warehouse.manage",
         "procurement.manage",
+        "visitor.manage",
         "market_rate.read",
         "transaction.read", "transaction.create",
         "notification.read.own",
         "dashboard.admin.read",
         "report.read",
+        "device.register.own",
     },
     UserRole.SUPER_ADMIN: {"*"},
 }
@@ -79,6 +81,8 @@ SUPER_ADMIN_ONLY_PERMISSIONS: frozenset[str] = frozenset({
     "grain_sale.review",
     "grain_sale.pay",
     "transaction.pay",
+    "sales.manage",
+    "farmer.create",
 })
 
 ALL_PERMISSIONS: frozenset[str] = frozenset(

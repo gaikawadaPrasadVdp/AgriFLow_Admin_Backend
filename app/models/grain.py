@@ -42,6 +42,8 @@ class GrainSale(Base, UUIDPKMixin, TimestampMixin):
     price_per_kg: Mapped[float | None] = mapped_column(Numeric(14, 2), nullable=True)
     offered_price_per_kg: Mapped[float | None] = mapped_column(Numeric(14, 2), nullable=True)
     total_amount: Mapped[float] = mapped_column(Numeric(14, 2), default=0, nullable=False)
+    moisture_percentage: Mapped[float | None] = mapped_column(Numeric(5, 2), nullable=True)
+    receipt_number: Mapped[str | None] = mapped_column(String(40), unique=True, nullable=True, index=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[GrainSaleStatus] = mapped_column(
         SAEnum(
@@ -70,6 +72,7 @@ class CropInspection(Base, UUIDPKMixin, CreatedAtOnlyMixin):
     inspector_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=False)
     good_quantity_kg: Mapped[float] = mapped_column(Numeric(14, 2), nullable=False)
     bad_quantity_kg: Mapped[float] = mapped_column(Numeric(14, 2), default=0, nullable=False)
+    moisture_percentage: Mapped[float | None] = mapped_column(Numeric(5, 2), nullable=True)
     rejection_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
 

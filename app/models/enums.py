@@ -118,3 +118,30 @@ class NotificationType(str, enum.Enum):
     SUCCESS = "success"
     WARNING = "warning"
     ERROR = "error"
+
+
+class StockMovementType(str, enum.Enum):
+    INBOUND = "inbound"
+    OUTBOUND = "outbound"
+    ADJUSTMENT = "adjustment"
+
+
+class SalesOrderStatus(str, enum.Enum):
+    CONFIRMED = "confirmed"
+    DISPATCHED = "dispatched"
+    COMPLETED = "completed"
+    CANCELLED = "cancelled"
+
+
+class VisitorPurpose(str, enum.Enum):
+    PROCUREMENT_INSPECTION = "procurement_inspection"
+    AUDIT = "audit"
+    PARTNERSHIP = "partnership"
+    OTHER = "other"
+
+
+class VisitorStatus(str, enum.Enum):
+    SCHEDULED = "scheduled"
+    CHECKED_IN = "checked_in"
+    COMPLETED = "completed"
+    CANCELLED = "cancelled"

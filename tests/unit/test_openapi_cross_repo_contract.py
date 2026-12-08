@@ -20,7 +20,6 @@ def test_admin_web_endpoints_exist_in_backend_openapi():
     routes = _openapi_routes()
     expected = [
         ("POST", "/api/v1/auth/login"),
-        ("POST", "/api/v1/auth/register"),
         ("POST", "/api/v1/auth/refresh"),
         ("POST", "/api/v1/auth/logout"),
         ("POST", "/api/v1/auth/change-password"),

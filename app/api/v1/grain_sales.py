@@ -1,7 +1,7 @@
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
@@ -15,8 +15,9 @@ from app.schemas.grain import (
     GrainSalePublic,
     GrainSaleReviewRequest,
     GrainYieldUpdateRequest,
+    ProcurementReceiptPublic,
 )
-from app.services import grain_sale_service
+from app.services import grain_sale_service, receipt_service
 
 router = APIRouter(prefix="/grain-sales", tags=["grain-sales"])
 
@@ -64,6 +65,9 @@ async def review_grain_sale(
         bad_quantity_kg=body.bad_quantity_kg,
         rejection_reason=body.rejection_reason,
         approve=body.approve,
+        price_per_kg=body.price_per_kg,
+        total_amount=body.total_amount,
+        moisture_percentage=body.moisture_percentage,
     )
     return SuccessResponse(data=GrainSalePublic.model_validate(sale))
 
@@ -92,6 +96,8 @@ async def procure_grain(
         grade=body.grade, raw_material_kg=body.raw_material_kg,
         good_material_kg=body.good_material_kg, wastage_kg=body.wastage_kg,
         warehouse_id=body.warehouse_id,
+        moisture_percentage=body.moisture_percentage,
+        storage_location=body.storage_location,
     )
     return SuccessResponse(data=GrainSalePublic.model_validate(sale))
 
@@ -104,7 +110,38 @@ async def update_grain_yield(
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
     sale = await grain_sale_service.update_yield(
-        db, manager=manager, sale_id=sale_id,
-        good_material_kg=body.good_material_kg, wastage_kg=body.wastage_kg,
+        db,
+        manager=manager,
+        sale_id=sale_id,
+        good_material_kg=body.good_material_kg,
+        wastage_kg=body.wastage_kg,
+        price_per_kg=body.price_per_kg,
+        total_amount=body.total_amount,
     )
     return SuccessResponse(data=GrainSalePublic.model_validate(sale))
+
+
+@router.get("/{sale_id}/receipt", response_model=SuccessResponse[ProcurementReceiptPublic])
+async def get_procurement_receipt(
+    sale_id: uuid.UUID,
+    actor: Annotated[object, Depends(require_permission("grain_sale.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    data = await receipt_service.build_procurement_receipt_data(db, actor=actor, sale_id=sale_id)
+    return SuccessResponse(data=ProcurementReceiptPublic(**data))
+
+
+@router.get("/{sale_id}/receipt/pdf")
+async def download_procurement_receipt_pdf(
+    sale_id: uuid.UUID,
+    actor: Annotated[object, Depends(require_permission("grain_sale.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    data = await receipt_service.build_procurement_receipt_data(db, actor=actor, sale_id=sale_id)
+    pdf_bytes = receipt_service.render_procurement_receipt_pdf(data)
+    filename = f"{data['receipt_number']}.pdf"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )

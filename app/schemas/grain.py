@@ -33,6 +33,8 @@ class GrainSalePublic(ORMBase):
     price_per_kg: Decimal | None
     offered_price_per_kg: Decimal | None = None
     total_amount: Decimal
+    moisture_percentage: Decimal | None = None
+    receipt_number: str | None = None
     notes: str | None = None
     status: GrainSaleStatus
     created_at: datetime
@@ -48,6 +50,9 @@ class GrainSaleReviewRequest(BaseModel):
     bad_quantity_kg: Decimal = Field(ge=0, max_digits=14, decimal_places=2)
     rejection_reason: str | None = None
     approve: bool = True
+    price_per_kg: Decimal | None = Field(default=None, ge=0, max_digits=14, decimal_places=2)
+    total_amount: Decimal | None = Field(default=None, ge=0, max_digits=14, decimal_places=2)
+    moisture_percentage: Decimal | None = Field(default=None, ge=0, le=100, max_digits=5, decimal_places=2)
 
 
 class GrainSalePayRequest(BaseModel):
@@ -61,6 +66,7 @@ class CropInspectionPublic(ORMBase):
     inspector_id: uuid.UUID
     good_quantity_kg: Decimal
     bad_quantity_kg: Decimal
+    moisture_percentage: Decimal | None = None
     rejection_reason: str | None
 
 
@@ -72,15 +78,45 @@ class GrainProcureRequest(BaseModel):
     good_material_kg: Decimal = Field(ge=0, max_digits=14, decimal_places=2)
     wastage_kg: Decimal = Field(ge=0, max_digits=14, decimal_places=2)
     warehouse_id: uuid.UUID | None = None
+    moisture_percentage: Decimal | None = Field(default=None, ge=0, le=100, max_digits=5, decimal_places=2)
+    storage_location: str | None = Field(default=None, max_length=50)
 
 
 class BookingInspectionRequest(BaseModel):
     good_quantity_kg: Decimal = Field(ge=0, max_digits=14, decimal_places=2)
     bad_quantity_kg: Decimal = Field(ge=0, max_digits=14, decimal_places=2)
+    moisture_percentage: Decimal | None = Field(default=None, ge=0, le=100, max_digits=5, decimal_places=2)
+    storage_location: str | None = Field(default=None, max_length=50)
     rejection_reason: str | None = None
+    notes: str | None = None
+
+
+class ProcurementReceiptPublic(BaseModel):
+    receipt_number: str
+    sale_id: uuid.UUID
+    issued_at: datetime
+    status: str
+    farmer_id: uuid.UUID
+    farmer_code: str | None = None
+    farmer_name: str
+    farmer_phone: str
+    village: str | None = None
+    district: str | None = None
+    grain_type: str
+    grade: str
+    raw_material_kg: Decimal
+    wastage_kg: Decimal
+    good_material_kg: Decimal
+    moisture_percentage: Decimal | None = None
+    price_per_kg: Decimal | None = None
+    total_amount: Decimal
+    batch_number: str | None = None
     notes: str | None = None
 
 
 class GrainYieldUpdateRequest(BaseModel):
     good_material_kg: Decimal = Field(ge=0, max_digits=14, decimal_places=2)
     wastage_kg: Decimal = Field(ge=0, max_digits=14, decimal_places=2)
+    price_per_kg: Decimal | None = Field(default=None, ge=0, max_digits=14, decimal_places=2)
+    total_amount: Decimal | None = Field(default=None, ge=0, max_digits=14, decimal_places=2)
+    moisture_percentage: Decimal | None = Field(default=None, ge=0, le=100, max_digits=5, decimal_places=2)

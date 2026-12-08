@@ -1,11 +1,11 @@
 import uuid
-from datetime import date, time
+from datetime import date, datetime, time
 from decimal import Decimal
 from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
-from app.models.enums import BookingStatus
+from app.models.enums import BookingStatus, GrainGrade, StockMovementType
 from app.schemas.common import ORMBase
 
 WarehouseName = Annotated[
@@ -143,6 +143,62 @@ class WarehouseInventoryPublic(ORMBase):
     warehouse_id: uuid.UUID
     grain_type: str
     quantity_kg: Decimal
+
+
+class WarehouseBatchCreate(BaseModel):
+    grain_type: Annotated[
+        str,
+        StringConstraints(strip_whitespace=True, min_length=2, max_length=80),
+    ]
+    quality_grade: GrainGrade = GrainGrade.A
+    quantity_kg: Decimal = Field(gt=0, max_digits=14, decimal_places=2)
+    unit_cost: Decimal = Field(default=Decimal("0"), ge=0, max_digits=14, decimal_places=2)
+    storage_location: str | None = Field(default=None, max_length=50)
+    inbound_date: date | None = None
+    low_stock_threshold_kg: Decimal = Field(default=Decimal("100"), ge=0, max_digits=14, decimal_places=2)
+    reason: str | None = Field(default=None, max_length=500)
+
+
+class WarehouseBatchPublic(ORMBase):
+    id: uuid.UUID
+    batch_number: str
+    warehouse_id: uuid.UUID
+    grain_sale_id: uuid.UUID | None = None
+    grain_type: str
+    quality_grade: GrainGrade
+    initial_quantity_kg: Decimal
+    quantity_kg: Decimal
+    storage_location: str | None = None
+    inbound_date: date
+    unit_cost: Decimal
+    valuation: Decimal
+    low_stock_threshold_kg: Decimal
+    created_at: datetime
+    updated_at: datetime
+
+
+class BatchStockAdjustRequest(BaseModel):
+    movement_type: StockMovementType
+    quantity_kg: Decimal = Field(max_digits=14, decimal_places=2)
+    reason: Annotated[
+        str,
+        StringConstraints(strip_whitespace=True, min_length=2, max_length=500),
+    ]
+    storage_location: str | None = Field(default=None, max_length=50)
+
+
+class StockMovementPublic(ORMBase):
+    id: uuid.UUID
+    batch_id: uuid.UUID
+    warehouse_id: uuid.UUID
+    movement_type: StockMovementType
+    quantity_kg: Decimal
+    balance_after_kg: Decimal
+    reason: str | None = None
+    reference_type: str | None = None
+    reference_id: uuid.UUID | None = None
+    actor_id: uuid.UUID | None = None
+    created_at: datetime
 
 
 class WarehouseSlotCreate(BaseModel):

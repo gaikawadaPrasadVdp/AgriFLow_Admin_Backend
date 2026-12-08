@@ -38,12 +38,12 @@ async def test_farmer_cannot_read_another_farmers_notification(client, db_sessio
     assert resp.status_code == 404, "Must not be able to act on another user's notification"
 
 
-async def test_registration_cannot_self_assign_privileged_role(client):
+async def test_public_farmer_registration_is_disabled(client):
     resp = await client.post(
         "/api/v1/auth/register",
-        json={"name": "Sneaky", "phone": "9222233344", "password": "testpass123", "role": "super_admin"},
+        json={"name": "Sneaky", "phone": "9222233344", "password": "testpass123"},
     )
-    assert resp.status_code == 422, "Public registration must reject any role other than farmer"
+    assert resp.status_code == 404, "Public farmer self-registration must be disabled"
 
 
 async def test_farmer_id_is_never_taken_from_request_body(client, active_farmer):

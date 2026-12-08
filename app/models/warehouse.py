@@ -25,8 +25,8 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
-from app.models.enums import BookingStatus
-from app.models.mixins import CreatedAtOnlyMixin, UUIDPKMixin
+from app.models.enums import BookingStatus, GrainGrade, StockMovementType
+from app.models.mixins import CreatedAtOnlyMixin, TimestampMixin, UUIDPKMixin
 
 
 class Warehouse(Base, UUIDPKMixin, CreatedAtOnlyMixin):
@@ -136,3 +136,82 @@ class BookingSlot(Base, UUIDPKMixin, CreatedAtOnlyMixin):
         if slot is None:
             return None
         return f"{slot.start_time:%I:%M %p} - {slot.end_time:%I:%M %p}"
+
+
+class WarehouseBatch(Base, UUIDPKMixin, TimestampMixin):
+    """Batch-level warehouse inventory with lot numbers ({CROP}-{YEAR}-{SEQ})."""
+
+    __tablename__ = "warehouse_batches"
+    __table_args__ = (
+        Index("ix_warehouse_batches_wh_grain", "warehouse_id", "grain_type"),
+        Index("ix_warehouse_batches_inbound_date", "inbound_date"),
+    )
+
+    batch_number: Mapped[str] = mapped_column(String(40), unique=True, nullable=False, index=True)
+    warehouse_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("warehouses.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    grain_sale_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("grain_sales.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    grain_type: Mapped[str] = mapped_column(String(80), nullable=False, index=True)
+    quality_grade: Mapped[GrainGrade] = mapped_column(
+        SAEnum(
+            GrainGrade,
+            name="batch_quality_grade",
+            native_enum=False,
+            values_callable=lambda e: [i.value for i in e],
+        ),
+        default=GrainGrade.A,
+        nullable=False,
+    )
+    initial_quantity_kg: Mapped[float] = mapped_column(Numeric(14, 2), nullable=False)
+    quantity_kg: Mapped[float] = mapped_column(Numeric(14, 2), nullable=False)
+    storage_location: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    inbound_date: Mapped[date] = mapped_column(Date, nullable=False)
+    unit_cost: Mapped[float] = mapped_column(Numeric(14, 2), default=0, nullable=False)
+    valuation: Mapped[float] = mapped_column(Numeric(15, 2), default=0, nullable=False)
+    low_stock_threshold_kg: Mapped[float] = mapped_column(
+        Numeric(14, 2), default=100, server_default="100", nullable=False
+    )
+
+    warehouse: Mapped["Warehouse"] = relationship(lazy="raise")
+    movements: Mapped[list["StockMovement"]] = relationship(
+        lazy="raise", back_populates="batch", cascade="all, delete-orphan", passive_deletes=True
+    )
+
+
+class StockMovement(Base, UUIDPKMixin, CreatedAtOnlyMixin):
+    """Immutable audit trail of warehouse batch stock changes."""
+
+    __tablename__ = "stock_movements"
+    __table_args__ = (
+        Index("ix_stock_movements_batch_created", "batch_id", "created_at"),
+        Index("ix_stock_movements_wh_created", "warehouse_id", "created_at"),
+    )
+
+    batch_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("warehouse_batches.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    warehouse_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("warehouses.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    movement_type: Mapped[StockMovementType] = mapped_column(
+        SAEnum(
+            StockMovementType,
+            name="stock_movement_type",
+            native_enum=False,
+            values_callable=lambda e: [i.value for i in e],
+        ),
+        nullable=False,
+    )
+    quantity_kg: Mapped[float] = mapped_column(Numeric(14, 2), nullable=False)
+    balance_after_kg: Mapped[float] = mapped_column(Numeric(14, 2), nullable=False)
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reference_type: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    reference_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    actor_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+
+    batch: Mapped["WarehouseBatch"] = relationship(lazy="raise", back_populates="movements")

@@ -11,10 +11,12 @@ from app.api.v1 import (
     grain_sales,
     notifications,
     public,
+    sales,
     seed_purchases,
     seeds,
     transactions,
     uploads,
+    visitors,
     warehouses,
 )
 from app.api.v1 import farmer as farmer_app
@@ -40,4 +42,6 @@ api_router.include_router(admin.router)
 api_router.include_router(admin.managers_router)
 api_router.include_router(admin.market_rates_router)
 api_router.include_router(uploads.router)
+api_router.include_router(sales.router)
+api_router.include_router(visitors.router)
 api_router.include_router(farmer_app.router)

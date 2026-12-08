@@ -90,7 +90,7 @@ class Settings(BaseSettings):
         "S3_SECRET_ACCESS_KEY", "S3_PUBLIC_BASE_URL", "FIREBASE_CREDENTIALS_JSON",
         "SMS_PROVIDER", "MSG91_AUTH_KEY", "MSG91_TEMPLATE_ID", "MSG91_SENDER_ID",
         "TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_FROM_NUMBER",
-        "SMS_WEBHOOK_URL", "SMS_WEBHOOK_SECRET",
+        "SMS_WEBHOOK_URL", "SMS_WEBHOOK_SECRET", "SMS_ALERT_TEMPLATE_ID",
         mode="before"
     )
     @classmethod
@@ -125,6 +125,7 @@ class Settings(BaseSettings):
     TWILIO_FROM_NUMBER: str = ""
     SMS_WEBHOOK_URL: str = ""
     SMS_WEBHOOK_SECRET: str = ""
+    SMS_ALERT_TEMPLATE_ID: str = ""
 
     # ── Caching / live updates ───────────────────────────────────────
     CACHE_ENABLED: bool = True
@@ -228,4 +229,3 @@ def get_settings() -> Settings:
 
 
 settings = get_settings()
-

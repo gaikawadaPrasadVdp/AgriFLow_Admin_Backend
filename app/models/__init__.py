@@ -13,16 +13,26 @@ from app.models.ledger import (  # noqa: F401
     Notification,
     Transaction,
 )
+from app.models.sales import SalesOrder  # noqa: F401
 from app.models.seed import Seed, SeedPurchase, SeedWarehouse  # noqa: F401
 from app.models.user import (  # noqa: F401
     FarmerDocument,
     FarmerProfile,
     FcmDeviceToken,
+    PushDelivery,
     RefreshToken,
     StaffProfile,
     User,
 )
-from app.models.warehouse import BookingSlot, Warehouse, WarehouseInventory, WarehouseSlot  # noqa: F401
+from app.models.visitor import Visitor  # noqa: F401
+from app.models.warehouse import (  # noqa: F401
+    BookingSlot,
+    StockMovement,
+    Warehouse,
+    WarehouseBatch,
+    WarehouseInventory,
+    WarehouseSlot,
+)
 
 __all__ = [
     "User",
@@ -31,6 +41,7 @@ __all__ = [
     "RefreshToken",
     "FarmerDocument",
     "FcmDeviceToken",
+    "PushDelivery",
     "Crop",
     "FarmVisit",
     "Seed",
@@ -39,9 +50,13 @@ __all__ = [
     "Warehouse",
     "WarehouseSlot",
     "WarehouseInventory",
+    "WarehouseBatch",
+    "StockMovement",
     "BookingSlot",
     "GrainSale",
     "CropInspection",
+    "SalesOrder",
+    "Visitor",
     "Transaction",
     "BankChangeRequest",
     "IdempotencyRecord",
