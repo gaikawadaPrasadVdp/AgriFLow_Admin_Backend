@@ -378,7 +378,7 @@ async def purchase_seeds(
         )
     )
 
-    # 6. Notify.
+    # 6. Notify (in-app/SSE only for farmer on purchase; no FCM push banner).
     await notification_service.notify_user(
         db,
         user_id=farmer.id,
@@ -387,6 +387,7 @@ async def purchase_seeds(
         type_=NotificationType.INFO,
         reference_type="seed_purchase",
         reference_id=purchase.id,
+        send_push=False,
     )
     await notification_service.notify_seed_purchase_reviewers(
         db,

@@ -99,6 +99,7 @@ async def notify_user(
     type_: NotificationType = NotificationType.INFO,
     reference_type: str | None = None,
     reference_id: uuid.UUID | None = None,
+    send_push: bool = True,
 ) -> Notification:
     user_role = (
         await db.execute(select(User.role).where(User.id == user_id))
@@ -115,18 +116,19 @@ async def notify_user(
     )
     db.add(note)
     await db.flush()
-    push_service.enqueue(
-        db,
-        _build_push_spec(
-            note=note,
-            title=title,
-            message=message,
-            type_=type_,
-            reference_type=reference_type,
-            reference_id=reference_id,
-            is_staff=is_staff,
-        ),
-    )
+    if send_push:
+        push_service.enqueue(
+            db,
+            _build_push_spec(
+                note=note,
+                title=title,
+                message=message,
+                type_=type_,
+                reference_type=reference_type,
+                reference_id=reference_id,
+                is_staff=is_staff,
+            ),
+        )
     await event_service.publish_to_user(
         user_id,
         event_service.EVENT_NOTIFICATION,

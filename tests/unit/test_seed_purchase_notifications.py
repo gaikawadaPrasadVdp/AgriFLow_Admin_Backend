@@ -253,3 +253,31 @@ async def test_failed_purchase_emits_zero_notifications(monkeypatch):
         )
 
     notify_mock.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_notify_user_skips_fcm_push_when_send_push_false(monkeypatch):
+    user_id = uuid.uuid4()
+    db = AsyncMock()
+    db.execute = AsyncMock(return_value=_ScalarResult(scalar=UserRole.FARMER))
+    db.add = MagicMock()
+    db.flush = AsyncMock()
+
+    enqueue_mock = MagicMock()
+    publish_mock = AsyncMock()
+    monkeypatch.setattr(notification_service.push_service, "enqueue", enqueue_mock)
+    monkeypatch.setattr(notification_service.event_service, "publish_to_user", publish_mock)
+
+    await notification_service.notify_user(
+        db,
+        user_id=user_id,
+        title="Seed purchase submitted",
+        message="Pending payment confirmation.",
+        type_=NotificationType.INFO,
+        reference_type="seed_purchase",
+        reference_id=uuid.uuid4(),
+        send_push=False,
+    )
+
+    enqueue_mock.assert_not_called()
+    publish_mock.assert_awaited_once()
