@@ -414,16 +414,28 @@ async def register_token(
     db: AsyncSession, *, user_id: uuid.UUID, fcm_token: str, device_type: str
 ) -> None:
     """A token identifies a device, not a user: if another account logs in
-    on the same phone, the token is reassigned to the new user."""
+    on the same phone, remove any other user's mapping for this token."""
     from app.models.user import FcmDeviceToken
 
+    await db.execute(
+        delete(FcmDeviceToken).where(
+            FcmDeviceToken.fcm_token == fcm_token,
+            FcmDeviceToken.user_id != user_id,
+        )
+    )
     existing = (
-        await db.execute(select(FcmDeviceToken).where(FcmDeviceToken.fcm_token == fcm_token))
+        await db.execute(
+            select(FcmDeviceToken)
+            .where(
+                FcmDeviceToken.fcm_token == fcm_token,
+                FcmDeviceToken.user_id == user_id,
+            )
+            .limit(1)
+        )
     ).scalar_one_or_none()
     if existing is None:
         db.add(FcmDeviceToken(user_id=user_id, fcm_token=fcm_token, device_type=device_type))
     else:
-        existing.user_id = user_id
         existing.device_type = device_type
     await db.flush()
 
